@@ -4,12 +4,9 @@ Hearth uses the Voice Preview Edition’s dual microphones, XMOS audio processor
 
 ## Build and install
 
-1. Install Git and [Python 3.13](https://www.python.org/downloads/). In PowerShell, run the following from the repository root.
+1. Install Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). Run the commands below in PowerShell from the repository root. uv installs Python 3.13 if needed and runs the pinned ESPHome version.
 
    ```powershell
-   py -3.13 -m venv firmware\.build-tools\venv
-   $firmwarePython = '.\firmware\.build-tools\venv\Scripts\python.exe'
-   & $firmwarePython -m pip install 'esphome==2026.11.3'
    Copy-Item -LiteralPath firmware\secrets.example.yaml -Destination firmware\secrets.yaml
    ```
 
@@ -17,15 +14,15 @@ Hearth uses the Voice Preview Edition’s dual microphones, XMOS audio processor
 3. Validate and compile. The first build downloads the ESP32 toolchain, board component, and wake-word models. Use a short checkout path on Windows if CMake reports an object path limit.
 
    ```powershell
-   & $firmwarePython -m esphome config firmware\hearth-voice-pe.yaml
-   & $firmwarePython -m esphome compile firmware\hearth-voice-pe.yaml
+   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome config firmware\hearth-voice-pe.yaml
+   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome compile firmware\hearth-voice-pe.yaml
    ```
 
 4. Connect the Voice PE with a USB data cable. Replace `COM5` with its actual serial port and upload. If the serial port is missing during upload, hold the center button while reconnecting USB, then release it. This replaces the stock ESP32 firmware and uses an 8 MB flash layout that fits both Voice PE flash capacities. Hearth uses the factory XMOS firmware for audio processing. The [official USB installer](https://esphome.github.io/home-assistant-voice-pe/) can restore the stock ESP32 firmware.
 
    ```powershell
-   & $firmwarePython -m esphome upload firmware\hearth-voice-pe.yaml --device COM5
-   & $firmwarePython -m esphome logs firmware\hearth-voice-pe.yaml --device COM5
+   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome upload firmware\hearth-voice-pe.yaml --device COM5
+   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome logs firmware\hearth-voice-pe.yaml --device COM5
    ```
 
 ### Choose a wake word

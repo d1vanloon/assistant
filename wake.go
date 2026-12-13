@@ -55,8 +55,11 @@ func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
 // A nil tail and nil error is a normal rejection. Only the local verifier
 // receives the clip. No model credentials, tools or expected text are sent.
 func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) ([]byte, error) {
-	if len(phrases) == 0 || a.wakeURL == "" {
-		return nil, errors.New("Configure Voice PE wake phrases and start the wake verifier.")
+	if len(phrases) == 0 {
+		return nil, errors.New("Add a Voice PE wake phrase in Hearth Settings and save it.")
+	}
+	if a.wakeURL == "" {
+		return nil, errors.New("Set HEARTH_WAKE_URL on the Hearth server to the wake verifier URL.")
 	}
 	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
 	defer cancel()

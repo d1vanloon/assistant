@@ -80,6 +80,23 @@ func dialWake(t *testing.T, ctx context.Context, a *app, clip []byte) *websocket
 	return ws
 }
 
+func TestWakeConfigurationErrors(t *testing.T) {
+	for _, tt := range []struct {
+		phrases []string
+		url     string
+		want    string
+	}{
+		{nil, "http://wake:8090", "wake phrase"},
+		{[]string{"hey jarvis"}, "", "HEARTH_WAKE_URL"},
+	} {
+		a := &app{wakeURL: tt.url}
+		_, err := a.verifyWake(context.Background(), nil, tt.phrases)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("expected guidance about %q, got %v", tt.want, err)
+		}
+	}
+}
+
 func TestWakeRejectedBeforeDiscoveryOrLive(t *testing.T) {
 	a := fixture(t)
 	anon := httptest.NewRecorder()

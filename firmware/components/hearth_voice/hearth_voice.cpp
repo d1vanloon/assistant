@@ -288,7 +288,7 @@ void HearthVoice::receive_control_(const uint8_t *data, size_t size) {
   json::parse_json(data, size, [this](JsonObject message) {
     const std::string_view type = message["type"] | "";
     if (type == "error") {
-      this->fail_session_("Hearth reported an error");
+      this->fail_session_(message["message"] | "Hearth reported an error");
       return true;
     }
     std::lock_guard lock(this->state_mutex_);
