@@ -1,0 +1,12 @@
+services:
+  wake:
+    image: ${COMPOSE_PROJECT_NAME}-wake-cuda
+    build:
+      target: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
