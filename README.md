@@ -59,6 +59,21 @@ The [Assist component](custom_components/hearth/) works independently with exist
 
 See [Architecture and protocol](docs/architecture.md) for design tradeoffs, extension points, limitations and test coverage.
 
+### NVIDIA acceleration for wake phrases
+
+The optional Wake service uses the CPU by default. To run its local Whisper transcription on an NVIDIA GPU, keep `COMPOSE_PROFILES=wake` in `.env` and run
+
+```sh
+docker compose -f compose.yaml -f compose.nvidia.yaml up --build -d
+docker compose -f compose.yaml -f compose.nvidia.yaml logs wake
+```
+
+The override gives Wake access to one GPU and builds an image with CUDA 12 libraries. On Windows, use Docker Desktop with the WSL 2 backend and an updated NVIDIA driver. On Linux, install an updated NVIDIA driver and configure the NVIDIA Container Toolkit for Docker. [Docker Desktop GPU setup](https://docs.docker.com/desktop/features/gpu/) · [NVIDIA Container Toolkit setup](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+
+Wake logs `Wake verifier ready (device=cuda)` after a startup inference check. Use **Settings → Check connections** to check that Hearth can reach it.
+
+To use the override automatically with `Start-Hearth.ps1` or plain `docker compose` commands, add `COMPOSE_FILE=compose.yaml;compose.nvidia.yaml` to `.env` on Windows, or `COMPOSE_FILE=compose.yaml:compose.nvidia.yaml` on Linux. To switch back to CPU, remove that line if present and run `docker compose -f compose.yaml up --build -d`.
+
 ## Development
 
 Go 1.23.5 or newer is sufficient for the server. The browser assets are embedded at build time. No JavaScript package installation is needed.

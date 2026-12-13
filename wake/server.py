@@ -1,6 +1,7 @@
 """Local, single-worker transcription of fixed-length Voice PE wake clips."""
 
 import json
+import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
@@ -59,5 +60,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    model = WhisperModel("/model", device="cpu", compute_type="int8", cpu_threads=4)
+    device = os.environ.get("WAKE_DEVICE", "cpu")
+    if device == "cuda":
+        model = WhisperModel("/model", device="cuda", compute_type="float16")
+        # Exercise CUDA libraries loaded by inference before accepting requests.
+        transcribe(bytes(CLIP_BYTES))
+    elif device == "cpu":
+        model = WhisperModel("/model", device="cpu", compute_type="int8", cpu_threads=4)
+    else:
+        raise SystemExit(f"WAKE_DEVICE must be cpu or cuda, got {device!r}")
+    print(f"Wake verifier ready (device={device})", flush=True)
     HTTPServer(("", 8090), Handler).serve_forever()

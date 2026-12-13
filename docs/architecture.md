@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
   V[Voice PE] <-->|16 kHz PCM| H[Hearth]
-  H <-->|Optional wake clip and word timings| W[Local Whisper CPU]
+  H <-->|Optional wake clip and word timings| W[Local Whisper]
   B[Browser mic] <-->|16 kHz PCM| H
   A[Assist STT and TTS] <--> C[Conversation entity]
   C <-->|JSON turns| H
@@ -40,7 +40,7 @@ In the optional server-checked modes, the first part of step 1 uses a device-onl
 3. A mismatch sends only `end`. A disabled or failing verifier sends `error` and `end`. Either path discards the recording without starting discovery or Live. The device waits for a new speech onset in speech mode.
 4. Only an accepted candidate proceeds to step 2 of Live startup. Hearth sends audio from 120 ms before the estimated phrase end through the end of the clip, then signals `ready`. The small overlap protects the first syllable of the command and may include the end of the wake word. The device resumes with frame 121 on the same socket. A timeout or overflow aborts the attempt.
 
-The optional Compose service loads an English model at build time and runs offline on CPU. Speech mode can transmit ordinary conversations to the Hearth host. No clip or transcription is saved by Hearth or the verifier. See [setup and tradeoffs](../firmware/README.md#choose-a-wake-word) and [wake integration tests](../wake_test.go).
+The optional Compose service downloads an English model at build time and runs offline. It defaults to CPU and supports [NVIDIA GPU acceleration](../README.md#nvidia-acceleration-for-wake-phrases). Speech mode can transmit ordinary conversations to the Hearth host. No clip or transcription is saved by Hearth or the verifier. See [setup and tradeoffs](../firmware/README.md#choose-a-wake-word) and [wake integration tests](../wake_test.go).
 
 ## Client protocol
 
