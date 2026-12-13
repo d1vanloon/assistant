@@ -27,6 +27,18 @@ docker compose up --build -d
 
 Use `docker compose logs -f hearth` for startup errors, `GET /healthz` for liveness, and `docker compose down` to stop. The named `hearth-data` volume contains plaintext provider credentials in `/data/config.json`. Protect the Docker host, volume and backups. Keep `.env` across restarts. Changing the admin key also rotates both derived client keys. Update Assist and rebuild the device after rotation. New settings apply on the next conversation or Assist turn.
 
+### Run published images
+
+Set `HEARTH_ADMIN_KEY` in `.env` as above and start Hearth with the standalone [published-image Compose example](compose.published.yaml).
+
+```sh
+docker compose -f compose.published.yaml up --pull always -d
+```
+
+For custom wake phrases, set `COMPOSE_PROFILES=wake` for CPU or `COMPOSE_PROFILES=wake-cuda` for NVIDIA and rerun the command. Use one Wake profile at a time and stop the active Wake service before switching profiles. See the [NVIDIA host setup](#nvidia-acceleration-for-wake-phrases).
+
+The example pulls the `canary` tag from GitHub Container Registry. Set `HEARTH_IMAGE_TAG` in `.env` to select a published tag for all enabled services. Run `docker login ghcr.io` if the packages require authentication.
+
 ## Ending a voice conversation
 
 In the browser and on Voice PE, Hearth can finish after confirming a simple command like “turn on the lights.” For open-ended requests like “tell me about my schedule,” it stays available for follow-ups. Say “that's all I needed, thanks” or sign off in your own words to wrap up. If you interrupt the final reply, Hearth keeps listening.

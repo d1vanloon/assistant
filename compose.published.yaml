@@ -1,0 +1,43 @@
+x-wake: &wake
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    default:
+      aliases: [wake]
+
+services:
+  hearth:
+    image: ghcr.io/d1vanloon/assistant:${HEARTH_IMAGE_TAG:-canary}
+    restart: unless-stopped
+    ports:
+      - "${HEARTH_BIND:-127.0.0.1}:8080:8080"
+    environment:
+      HEARTH_ADMIN_KEY: ${HEARTH_ADMIN_KEY:?Generate a key in .env first}
+      HEARTH_WAKE_URL: http://wake:8090
+    volumes:
+      - hearth-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+  wake:
+    <<: *wake
+    image: ghcr.io/d1vanloon/assistant-wake:${HEARTH_IMAGE_TAG:-canary}
+    profiles: [wake]
+  wake-cuda:
+    <<: *wake
+    image: ghcr.io/d1vanloon/assistant-wake-cuda:${HEARTH_IMAGE_TAG:-canary}
+    profiles: [wake-cuda]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  hearth-data:

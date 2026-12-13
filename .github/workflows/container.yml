@@ -22,6 +22,10 @@ jobs:
             context: .
           - image_suffix: '-wake'
             context: ./wake
+            target: cpu
+          - image_suffix: '-wake-cuda'
+            context: ./wake
+            target: cuda
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -52,6 +56,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
           push: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
