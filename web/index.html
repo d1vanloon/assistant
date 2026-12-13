@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f3ec">
+  <title>Hearth — a little help, right at home</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#home" aria-label="Hearth home"><span class="brand-mark"><svg viewBox="0 0 32 32" fill="none"><path d="M5 15 16 6l11 9v11H5V15Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 26v-5a4 4 0 0 1 8 0v5" stroke="currentColor" stroke-width="2"/></svg></span><span>hearth<span class="brand-dot">.</span></span></a>
+      <div class="nav-label">YOUR SPACE</div>
+      <nav aria-label="Main navigation">
+        <button class="nav-item active" data-page="home"><span class="nav-icon">⌂</span> Home <span class="nav-arrow">↗</span></button>
+        <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span> Settings <span class="nav-arrow">↗</span></button>
+      </nav>
+      <div class="sidebar-bottom"><div class="sidebar-note"><span class="tiny-spark">✳</span><p>A more helpful home, one conversation at a time.</p></div><div class="sidebar-footer"><span class="status-dot"></span> MADE FOR HOME <span class="footer-star">✦</span></div></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar"><div class="mobile-brand">hearth<span>.</span></div><div class="breadcrumb"><span>YOUR SPACE</span><span class="crumb-slash">/</span><strong id="breadcrumb">HOME</strong></div><button class="top-settings" data-go="settings" aria-label="Open settings">⚙</button></header>
+      <div class="mobile-nav"><button class="active" data-page="home">Home</button><button data-page="settings">Settings</button></div>
+
+      <section id="home-page" class="page active">
+        <div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> YOUR HOME ASSISTANT</div><h1>Good to be home<span>.</span></h1><p>A little help is always close by. What’s on your mind?</p></div><div class="heading-date" id="today"></div></div>
+        <div class="home-grid">
+          <section class="voice-card" aria-labelledby="voice-title">
+            <div class="card-top"><div><div class="card-kicker"><span class="live-dot"></span> YOUR VOICE ASSISTANT</div><h2 id="voice-title">Let’s talk.</h2><p>From quick questions to the little things that make your day easier.</p></div><span class="card-number">01 / 02</span></div>
+            <div class="orb-wrap"><div class="orb-ring ring-one"></div><div class="orb-ring ring-two"></div><div class="voice-orb" id="voice-orb"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M20 39v2M28 32v16M36 25v30M44 30v20M52 34v12M60 38v4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></div><span class="orb-spark spark-one">✳</span><span class="orb-spark spark-two">✦</span></div>
+            <div class="voice-bottom"><div class="voice-status"><span id="voice-status-dot" class="voice-status-dot"></span><span id="voice-status">Ready when you are</span></div><button class="primary-button" id="voice-button"><span class="button-mic">◉</span><span>Start a conversation</span><span class="button-arrow">↗</span></button><p class="voice-hint" id="voice-hint">Your microphone is only on during a conversation.</p></div>
+          </section>
+          <div class="side-column"><section class="welcome-card"><div class="small-card-top"><span>YOUR SETUP</span><span>✳</span></div><div class="illustration"><svg viewBox="0 0 220 144" fill="none" aria-hidden="true"><path d="M29 122h163" stroke="#c9bbae"/><path d="M61 121V64l50-40 49 40v57" fill="#e8dbca" stroke="#a88772" stroke-width="1.5"/><path d="m52 70 59-48 58 48" stroke="#a88772" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M97 121V91a14 14 0 0 1 28 0v30" fill="#bd8a6e"/><path d="M74 77h14v17H74zM134 77h14v17h-14z" fill="#faf5e9" stroke="#a88772"/><path d="M81 77v17M74 85h14M141 77v17M134 85h14" stroke="#a88772"/><path d="M34 122c0-19 6-31 14-31s13 12 13 31M160 122c0-24 6-40 15-40s15 16 15 40" fill="#c5cbb8"/><path d="M47 122v-20M175 122v-29" stroke="#7e8b72"/><path d="M28 42h11m-5-6v12M181 34h8m-4-4v8" stroke="#bb886b" stroke-linecap="round"/></svg></div><h3>Connect your assistant.</h3><p>Open Settings and enter the admin key from your .env file to get started.</p></section>
+            <button class="setup-card" data-go="settings"><span class="setup-icon">✳</span><span><strong>Assistant settings</strong><small>Set up your assistant &amp; tools</small></span><span class="setup-arrow">↗</span></button>
+          </div>
+        </div>
+        <div class="section-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> THE CONVERSATION</div><h2>Transcript<span>.</span></h2></div><span class="section-caption"><button id="clear-transcript" class="text-button">Clear transcript</button></span></div>
+        <section class="transcript-card" aria-live="polite"><div id="transcript-empty" class="transcript-empty"><span class="empty-icon">✺</span><div><strong>Nothing here just yet.</strong><p>Start a conversation and it’ll show up here.</p></div></div><div id="transcript"></div></section>
+        <footer><span>THOUGHTFULLY MADE FOR EVERYDAY LIFE</span><span>HEARTH <span>✳</span></span></footer>
+      </section>
+
+      <section id="settings-page" class="page">
+        <div class="page-heading settings-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> MAKE IT YOURS</div><h1>Assistant settings<span>.</span></h1><p>Get Hearth set up just the way you like it.</p></div></div>
+        <div class="settings-layout"><div class="settings-intro"><span class="intro-number">A LITTLE SETUP</span><h2>Setup guide</h2><p>Add your OpenAI key, then enable Home Assistant MCP or Hermes. Save and check your connections below. Get a separate key for each voice interface under Connections.</p><div class="intro-decoration">✳</div></div><div class="settings-content">
+          <section class="settings-card"><div class="settings-card-head"><div><div class="card-kicker">01 / ACCESS</div><h2>Admin access</h2><p>Enter your admin key to manage this Hearth instance.</p></div><span class="settings-symbol">⌁</span></div><form id="auth-form"><label for="admin-key">Admin key</label><div class="key-row"><input id="admin-key" type="password" autocomplete="off" placeholder="Enter your admin key"><button class="secondary-button" type="submit">Connect <span>↗</span></button></div><p class="field-help" id="auth-message">Your key stays in this browser tab until you sign out or close it.</p></form><button type="button" class="text-button hidden" id="sign-out">Sign out</button></section>
+          <div id="settings-dynamic"><section class="settings-card locked-card"><span class="lock-symbol">✳</span><h3>Let’s get you connected.</h3><p>Enter your admin key above to see your settings.</p></section></div>
+        </div></div><footer><span>THOUGHTFULLY MADE FOR EVERYDAY LIFE</span><span>HEARTH <span>✳</span></span></footer>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
+

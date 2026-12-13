@@ -1,0 +1,77 @@
+# Hearth
+
+Hearth connects a Home Assistant Voice Preview Edition or a browser to GPT-Live. A native Home Assistant conversation agent also accepts turn-based Assist requests. Both paths can control exposed devices through Home Assistant MCP and delegate longer jobs to Hermes.
+
+## Run with Docker Compose
+
+From this directory on Windows, with Docker Desktop running in Linux container mode, run
+
+```powershell
+.\Start-Hearth.ps1
+```
+
+The script generates a random admin key in a new `.env` file if needed and runs `docker compose up --build -d`. It leaves existing settings alone. On Linux or macOS, use
+
+```sh
+if [ ! -e .env ]; then
+  (umask 077 && printf 'HEARTH_ADMIN_KEY=%s\n' "$(openssl rand -hex 32)" > .env)
+fi
+docker compose up --build -d
+```
+
+1. Open [Hearth](http://127.0.0.1:8080) on the Docker host. In **Settings**, enter the value after `HEARTH_ADMIN_KEY=` in `.env`. Keep the file private. The browser keeps this key in session storage until you sign out or close the tab.
+2. Add an [OpenAI project key](https://developers.openai.com/api/docs/quickstart) with access to GPT-Live and the selected Responses model. Defaults are `gpt-live-1.1`, `marin`, and `gpt-6-luna`. Both models incur API usage. Save settings and use **Check connections**. This checks model endpoints and discovers tools without generating speech or executing actions.
+3. Try **Home → Start a conversation** and allow microphone access. Use localhost or HTTPS for browser audio. Try a simple command, then start a new conversation and ask a question with a follow-up.
+4. For other devices, publish the service to a reachable private interface. Compose initially binds only to loopback. Add `HEARTH_BIND=192.168.1.50` to `.env` using the Docker host's own LAN address and rerun `docker compose up -d`. Use that address instead of localhost after changing the binding. Prefer a trusted TLS reverse proxy with WebSocket upgrade support and the original Host header. Keep the service off the public internet. HTTP and ws transmit audio and keys in clear text.
+5. **Settings → Show device keys** reveals separate Voice PE and Assist keys. Follow the [Voice PE build, USB install and recovery guide](firmware/README.md) and [Home Assistant Assist guide](docs/home-assistant.md). Neither needs the admin key or OpenAI key.
+
+Use `docker compose logs -f hearth` for startup errors, `GET /healthz` for liveness, and `docker compose down` to stop. The named `hearth-data` volume contains plaintext provider credentials in `/data/config.json`. Protect the Docker host, volume and backups. Keep `.env` across restarts. Changing the admin key also rotates both derived client keys. Update Assist and rebuild the device after rotation. New settings apply on the next conversation or Assist turn.
+
+## Ending a voice conversation
+
+In the browser and on Voice PE, Hearth can finish after confirming a simple command like “turn on the lights.” For open-ended requests like “tell me about my schedule,” it stays available for follow-ups. Say “that's all I needed, thanks” or sign off in your own words to wrap up. If you interrupt the final reply, Hearth keeps listening.
+
+The models decide from context, so they can miss a cue. You can always end the conversation with the browser button or Voice PE center button. The **Idle timeout** in Settings still applies when the conversation goes quiet (30 seconds by default).
+
+## Connect your home
+
+In Home Assistant, enable the [Model Context Protocol server](https://www.home-assistant.io/integrations/mcp_server/) and expose only the entities you want available to voice. Use a dedicated non-admin account and a long-lived access token. In Hearth, enable the prefilled **home** server, replace the hostname with one resolvable from the container, and enter the token without a Bearer prefix. The general endpoint is `http://homeassistant.local:8123/api/mcp`. Prefer `/api/mcp/assist` when offered for device control only. Docker DNS may require a LAN IP instead of a .local address.
+
+Save, then check connections to see the original tool names. An empty allowlist exposes every discovered tool from that server. To restrict access, enter exact names separated by commas, save, and check again. Start with a read-only state request before controlling a test light. Additional servers use the same Streamable HTTP interface. Tokens are optional for local services that do not require authentication. OAuth negotiation, legacy SSE endpoints and stdio servers are outside this adapter.
+
+## Connect Hermes
+
+Enable the [Hermes API server](https://hermesagent.com/docs/user-guide/features/api-server) on a private network reachable from Hearth and configure its authentication and tools. Set **Hermes URL** to the API root including `/v1`, for example `http://hermes:8642/v1` on a shared network or `http://host.docker.internal:8642/v1` for a reachable Docker Desktop host service. Enter its API server key and model alias, usually `hermes-agent`. Save and check connections. Try “Ask Hermes to research two options for a quiet desk fan and summarize the differences.”
+
+Hearth passes the delegated request to Hermes with a per-conversation session ID. Hermes retains its own profile, tools and permissions. The voice surface returns text summaries. A delegated call can run for up to 140 seconds. Longer work needs a background workflow on the agent. Closing voice cancels outstanding HTTP requests but cannot undo actions or guarantee a remote job has stopped.
+
+**Access matters.** A wake word does not identify a speaker. Anyone within earshot can invoke enabled tools. Restrict capabilities at Home Assistant and Hermes, including what Hermes can do independently of Hearth's MCP allowlist. The prompt asks for confirmation on consequential actions, but this is not an authorization mechanism. Use a dedicated restricted profile for shared rooms.
+
+## Voice PE and Assist
+
+The [firmware](firmware/) defaults to local **Okay Nabu** detection or a center-button press. The side switch mutes and closes a session. The dial adjusts playback. The firmware replaces stock ESP32 functionality, so use the recovery link in its guide to return to stock.
+
+For **custom wake phrases**, add `COMPOSE_PROFILES=wake` to `.env`, rerun `docker compose up --build -d`, and enter a phrase such as **Hey Willow** under **Settings → Wake phrases**. Save and check connections. Set `wake_mode: speech` in [the Voice PE YAML](firmware/hearth-voice-pe.yaml) and [build and flash it once](firmware/README.md#choose-a-wake-word). You can then change phrases in Settings. Say “Hey Willow, turn on the lights” without waiting for a beep.
+
+Speech mode sends short clips of **ordinary room speech** to your Hearth server for local recognition. For fewer uploads, use `wake_mode: verified` with a matching trained device model. In both modes, a failed check ends the attempt before Hearth opens GPT-Live or contacts tools. Existing firmware, local mode, button starts, browser voice and Assist ignore the server phrase list.
+
+The [Assist component](custom_components/hearth/) works independently with existing Home Assistant speech-to-text and text-to-speech providers. Its conversation entity sends text to Hearth. This is also a way to try Hearth with stock Assist devices before reflashing.
+
+See [Architecture and protocol](docs/architecture.md) for design tradeoffs, extension points, limitations and test coverage.
+
+## Development
+
+Go 1.23.5 or newer is sufficient for the server. The browser assets are embedded at build time. No JavaScript package installation is needed.
+
+```powershell
+go test -count=1 ./...
+go vet ./...
+$env:HEARTH_ADMIN_KEY = (go run . keygen).Split('=')[1]
+go run .
+```
+
+Local runs bind to `127.0.0.1:8080` and use `./data` unless `HEARTH_LISTEN` and `HEARTH_DATA` are set. The development command generates a temporary key for that shell. Use a stable random key when pairing devices.
+
+With Node.js installed, run `node tests/playback.mjs` to check browser audio playback, interruptions and session endings without a microphone.
+
+Run the separate Assist tests with `docker build -f tests/Dockerfile -t hearth-assist-test:local .`. The test image installs Home Assistant Core 2026.12.2 and its conversation dependencies. Tests exercise the configuration form and conversation handler with a local HTTP fixture. They do not connect to your home.

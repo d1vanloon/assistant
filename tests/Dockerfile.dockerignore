@@ -1,0 +1,7 @@
+**
+!custom_components/
+!custom_components/hearth/
+!custom_components/hearth/*.py
+!custom_components/hearth/*.json
+!tests/
+!tests/test_assist.py

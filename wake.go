@@ -1,0 +1,96 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	wakePath       = "/api/voice/wake"
+	wakeFrameBytes = 640
+	wakeClipBytes  = 120 * wakeFrameBytes
+)
+
+type wakeWord struct {
+	Text       string  `json:"text"`
+	End        float64 `json:"end"`
+	Confidence float64 `json:"confidence"`
+}
+
+// Match only complete words at the beginning of the utterance. When aliases
+// overlap, prefer the longest match. Keep 120 ms of overlap for connected speech.
+func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
+	var prefix string
+	var lastEnd float64
+	offset := -1
+	for i, word := range words {
+		if i >= 5 || word.End <= lastEnd || word.End > 2.4 || word.Confidence < 0.35 || word.Confidence > 1 {
+			break
+		}
+		lastEnd = word.End
+		token := strings.TrimFunc(word.Text, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) })
+		if token == "" {
+			break
+		}
+		if i > 0 {
+			prefix += " "
+		}
+		prefix += strings.ToLower(token)
+		for _, phrase := range phrases {
+			if phrase == prefix && (i > 0 || word.Confidence >= 0.7) {
+				offset = max(0, int(lastEnd*16000)-1920) * 2
+			}
+		}
+	}
+	return offset, offset >= 0
+}
+
+// A nil tail and nil error is a normal rejection. Only the local verifier
+// receives the clip. No model credentials, tools or expected text are sent.
+func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) ([]byte, error) {
+	if len(phrases) == 0 || a.wakeURL == "" {
+		return nil, errors.New("Configure Voice PE wake phrases and start the wake verifier.")
+	}
+	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+	defer cancel()
+	clip := make([]byte, 0, wakeClipBytes)
+	for len(clip) < wakeClipBytes {
+		select {
+		case frame := <-p.Microphone():
+			if len(frame) != wakeFrameBytes {
+				return nil, errors.New("Invalid Voice PE wake frame.")
+			}
+			clip = append(clip, frame...)
+		case <-ctx.Done():
+			return nil, errors.New("Voice PE wake audio timed out.")
+		}
+	}
+	unavailable := errors.New("Voice PE wake verifier unavailable.")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.wakeURL+"/transcribe", bytes.NewReader(clip))
+	if err != nil {
+		return nil, unavailable
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	res, err := send(req)
+	if err != nil {
+		return nil, unavailable
+	}
+	defer res.Body.Close()
+	var result struct{ Words []wakeWord }
+	body, err := io.ReadAll(io.LimitReader(res.Body, 16385))
+	if err != nil || len(body) > 16384 || json.Unmarshal(body, &result) != nil || result.Words == nil || ctx.Err() != nil {
+		return nil, unavailable
+	}
+	offset, ok := wakeOffset(result.Words, phrases)
+	if !ok {
+		return nil, nil
+	}
+	return clip[offset:], nil
+}

@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Hearth",
+        "description": "Connect your Hearth server as an Assist conversation agent.",
+        "data": {
+          "url": "Server URL",
+          "api_key": "Assist API key",
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter a valid HTTP or HTTPS server URL.",
+      "invalid_auth": "The server rejected this Assist API key.",
+      "cannot_connect": "Could not connect to Hearth or its health check was invalid."
+    },
+    "abort": {
+      "already_configured": "This Hearth server is already configured."
+    }
+  }
+}

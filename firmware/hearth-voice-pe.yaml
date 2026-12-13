@@ -1,0 +1,191 @@
+substitutions:
+  # local, verified (check the model's hits), or speech (check speech onsets).
+  # Speech mode sends short clips of ordinary speech to Hearth. See README.
+  wake_mode: local
+  wake_word_model: okay_nabu
+
+esphome:
+  name: hearth-voice-pe
+  friendly_name: Hearth Voice
+  name_add_mac_suffix: true
+  min_version: 2026.11.3
+  on_boot:
+    priority: -100
+    then:
+      - switch.turn_on: internal_speaker_amp
+      - lambda: id(hearth).set_muted(id(hardware_mute).state);
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  cpu_frequency: 240MHz
+  # Fit both hardware capacities. Use USB to install this partition table.
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+
+psram:
+  mode: octal
+  speed: 80MHz
+  ignore_not_found: false
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+
+external_components:
+  - source:
+      type: local
+      path: components
+  - source: github://esphome/home-assistant-voice-pe@26.9.0
+    components: [voice_kit]
+
+i2c:
+  id: internal_i2c
+  sda: GPIO5
+  scl: GPIO6
+  frequency: 400kHz
+
+voice_kit:
+  id: xmos
+  i2c_id: internal_i2c
+  reset_pin: GPIO4
+
+audio_dac:
+  - platform: aic3204
+    id: voice_dac
+    i2c_id: internal_i2c
+
+i2s_audio:
+  - id: i2s_output
+    i2s_lrclk_pin: GPIO7
+    i2s_bclk_pin: GPIO8
+  - id: i2s_input
+    i2s_lrclk_pin: GPIO14
+    i2s_bclk_pin: GPIO13
+
+microphone:
+  - platform: i2s_audio
+    id: voice_mics
+    i2s_audio_id: i2s_input
+    i2s_din_pin: GPIO15
+    i2s_mode: secondary
+    adc_type: external
+    pdm: false
+    sample_rate: 16000
+    bits_per_sample: 32bit
+    channel: stereo
+
+speaker:
+  - platform: i2s_audio
+    id: voice_speaker
+    i2s_audio_id: i2s_output
+    i2s_dout_pin: GPIO10
+    i2s_mode: secondary
+    dac_type: external
+    sample_rate: 48000
+    bits_per_sample: 32bit
+    channel: stereo
+    timeout: 150ms
+    buffer_duration: 60ms
+    audio_dac: voice_dac
+
+switch:
+  - platform: gpio
+    id: internal_speaker_amp
+    pin: GPIO47
+    internal: true
+    restore_mode: ALWAYS_OFF
+
+binary_sensor:
+  - platform: gpio
+    id: hardware_mute
+    pin:
+      number: GPIO3
+      ignore_strapping_warning: true
+    internal: true
+    on_state:
+      - lambda: id(hearth).set_muted(x);
+  - platform: gpio
+    id: center_button
+    pin:
+      number: GPIO0
+      inverted: true
+      ignore_strapping_warning: true
+    internal: true
+    filters:
+      - delayed_on_off: 20ms
+    on_press:
+      - lambda: id(hearth).press_button();
+
+sensor:
+  - platform: rotary_encoder
+    id: volume_dial
+    pin_a: GPIO16
+    pin_b: GPIO18
+    resolution: 2
+    internal: true
+    on_clockwise:
+      - lambda: id(hearth).adjust_volume(0.05f);
+    on_anticlockwise:
+      - lambda: id(hearth).adjust_volume(-0.05f);
+
+power_supply:
+  - id: led_power
+    pin:
+      number: GPIO45
+      ignore_strapping_warning: true
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: voice_ring
+    pin: GPIO21
+    num_leds: 12
+    channel_colors: GRB
+    bit0_high: 300ns
+    bit0_low: 975ns
+    bit1_high: 650ns
+    bit1_low: 650ns
+    reset_low: 300us
+    reset_high: 0us
+    rmt_symbols: 192
+    max_refresh_rate: 15ms
+    default_transition_length: 0s
+    power_supply: led_power
+    internal: true
+
+micro_wake_word:
+  id: wake_word
+  microphone:
+    microphone: voice_mics
+    channels: 1
+    gain_factor: 4
+  models:
+    - model: ${wake_word_model}
+  vad:
+  stop_after_detection: false
+  on_wake_word_detected:
+    - lambda: id(hearth).model_detected();
+
+hearth_voice:
+  id: hearth
+  url: !secret hearth_voice_url
+  device_key: !secret hearth_device_key
+  microphone:
+    microphone: voice_mics
+    channels: 1
+    bits_per_sample: 16
+  speaker: voice_speaker
+  wake_word: wake_word
+  wake_mode: ${wake_mode}
+  ring: voice_ring
+  xmos: xmos

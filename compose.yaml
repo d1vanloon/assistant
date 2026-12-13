@@ -1,0 +1,25 @@
+services:
+  hearth:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${HEARTH_BIND:-127.0.0.1}:8080:8080"
+    environment:
+      HEARTH_ADMIN_KEY: ${HEARTH_ADMIN_KEY:?Generate a key in .env first}
+      HEARTH_WAKE_URL: http://wake:8090
+    volumes:
+      - hearth-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+  wake:
+    profiles: [wake]
+    build: ./wake
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  hearth-data:

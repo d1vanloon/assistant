@@ -1,0 +1,10 @@
+{
+  "domain": "hearth",
+  "name": "Hearth",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["conversation"],
+  "documentation": "https://github.com/d1vanloon/assistant/blob/master/docs/home-assistant.md",
+  "iot_class": "cloud_push",
+  "version": "1.0.0"
+}
