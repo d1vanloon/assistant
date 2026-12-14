@@ -61,11 +61,15 @@ Hearth passes the delegated request to Hermes with a per-conversation session ID
 
 ## Voice PE and Assist
 
-The [firmware](firmware/) defaults to local **Okay Nabu** detection or a center-button press. The side switch mutes and closes a session. The dial adjusts playback. The firmware replaces stock ESP32 functionality, so use the recovery link in its guide to return to stock.
+The [firmware](firmware/) includes **Hey Jarvis**. Choose `local` for device-only recognition or press the center button. After [one USB install](firmware/README.md#build-and-install), use [encrypted OTA](firmware/README.md#update-over-wi-fi) to update firmware and models over Wi-Fi. The side switch mutes and closes a session. The dial adjusts playback. The firmware replaces stock ESP32 functionality, so use the recovery link in its guide to return to stock.
 
-For **custom wake phrases**, add `COMPOSE_PROFILES=wake` to `.env`, rerun `docker compose up --build -d`, and enter a phrase such as **Hey Willow** under **Settings → Wake phrases**. Save and check connections. Set `wake_mode: speech` in [the Voice PE YAML](firmware/hearth-voice-pe.yaml) and [build and flash it once](firmware/README.md#choose-a-wake-word). You can then change phrases in Settings. Say “Hey Willow, turn on the lights” without waiting for a beep.
+For **custom wake phrases**, add `COMPOSE_PROFILES=wake` to `.env`, rerun `docker compose up --build -d`, and enter a phrase such as **Hey Jarvis** under **Settings → Wake phrases**. Save and check connections. Set `wake_mode: speech` in [the Voice PE YAML](firmware/hearth-voice-pe.yaml) and [build and flash it once](firmware/README.md#choose-a-wake-word). You can then change phrases in Settings. Say “Hey Jarvis, turn on the lights” without waiting for a beep.
 
-Speech mode sends short clips of **ordinary room speech** to your Hearth server for local recognition. For fewer uploads, use `wake_mode: verified` with a matching trained device model. In both modes, a failed check ends the attempt before Hearth opens GPT-Live or contacts tools. Existing firmware, local mode, button starts, browser voice and Assist ignore the server phrase list.
+Speech mode sends short clips of **ordinary room speech** to your Hearth server for local recognition. The device can also send a clip when its built-in model hears the phrase after a missed speech onset. For fewer uploads, use `wake_mode: verified` with a matching device model. You can [train a new microWakeWord model](training/README.md) from your own recordings. In both modes, a failed check ends the attempt before Hearth opens GPT-Live or contacts tools. Local mode, button starts, browser voice and Assist ignore the server phrase list.
+
+**Upgrading speech mode**
+
+Rebuild both Hearth and Wake with your usual Compose profile. The new verifier accepts the same clips from older speech firmware. Check that **Hey Jarvis** is in **Settings → Wake phrases**. Install the new firmware over USB for the backup detector, quicker retries and future Wi-Fi updates.
 
 The [Assist component](custom_components/hearth/) works independently with existing Home Assistant speech-to-text and text-to-speech providers. Its conversation entity sends text to Hearth. This is also a way to try Hearth with stock Assist devices before reflashing.
 
@@ -73,7 +77,7 @@ See [Architecture and protocol](docs/architecture.md) for design tradeoffs, exte
 
 ### NVIDIA acceleration for wake phrases
 
-The optional Wake service uses the CPU by default. To run its local Whisper transcription on an NVIDIA GPU, keep `COMPOSE_PROFILES=wake` in `.env` and run
+The optional Wake service uses [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) locally. The CPU image includes the int8 model. The GPU image includes full precision weights. To run on an NVIDIA GPU, keep `COMPOSE_PROFILES=wake` in `.env` and run
 
 ```sh
 docker compose -f compose.yaml -f compose.nvidia.yaml up --build -d

@@ -45,24 +45,47 @@ void HearthVoice::loop() {
   }
   this->update_capture_();
   if (this->speech_trigger_) {
-    // Require a quiet interval before each new utterance. Never retrigger
-    // continuously on a long conversation or the speaker's own playback.
-    const auto now = millis();
-    if (this->muted_ || this->session_active_ || !network::is_connected()) {
-      this->speech_armed_ = false;
-      this->last_speech_ = now;
-    } else if (this->wake_word_->get_vad_state()) {
-      this->last_speech_ = now;
-      if (this->speech_armed_) {
-        this->speech_armed_ = false;
-        this->start_session_(true);
-      }
-    } else if (now - this->last_speech_ >= 400) {
-      this->speech_armed_ = true;
-    }
+    this->update_speech_trigger_();
   }
   this->play_audio_();
   this->update_indicator_();
+}
+
+void HearthVoice::update_speech_trigger_() {
+  // Count quiet time during verification too. A new utterance can start just
+  // before a rejection arrives. Only retry if its onset still fits in history.
+  const auto now = millis();
+  {
+    std::lock_guard lock(this->state_mutex_);
+    if (this->muted_ || !network::is_connected() ||
+        (this->session_active_ && (!this->verifying_ || (this->stop_requested_ && !this->drain_playback_)))) {
+      this->speech_armed_ = this->speech_pending_ = false;
+      this->last_speech_ = now;
+      return;
+    }
+    if (this->wake_word_->get_vad_state()) {
+      this->last_speech_ = now;
+      if (this->speech_armed_) {
+        this->speech_armed_ = false;
+        this->speech_pending_ = true;
+        this->pending_onset_ = now;
+      }
+    } else if (now - this->last_speech_ >= 300) {
+      this->speech_armed_ = true;
+    }
+    // A brief VAD spike would otherwise occupy the entire verification window.
+    if (this->speech_pending_ && now - this->last_speech_ > 40) {
+      this->speech_pending_ = false;
+    }
+    if (this->session_active_ || !this->speech_pending_ || now - this->pending_onset_ < 60) {
+      return;
+    }
+    this->speech_pending_ = false;
+    if (now - this->pending_onset_ > 300) {
+      return;
+    }
+  }
+  this->start_session_(true, true);
 }
 
 void HearthVoice::set_muted(bool muted) {
@@ -87,9 +110,9 @@ void HearthVoice::press_button() {
 }
 
 void HearthVoice::model_detected() {
-  if (!this->speech_trigger_) {
-    this->start_session_(this->verify_wake_);
-  }
+  // A trained hit can recover a missed VAD onset in a noisy room. Speech
+  // mode still requires verification, and an active check ignores this hit.
+  this->start_session_(this->verify_wake_);
 }
 
 void HearthVoice::adjust_volume(float amount) {
@@ -100,7 +123,7 @@ void HearthVoice::adjust_volume(float amount) {
   }
 }
 
-void HearthVoice::start_session_(bool verify) {
+void HearthVoice::start_session_(bool verify, bool speech_onset) {
   if (!this->is_ready() || this->xmos_->is_failed() || !network::is_connected()) {
     return;
   }
@@ -112,7 +135,11 @@ void HearthVoice::start_session_(bool verify) {
     if (!verify) {
       // A button press must never upload idle microphone history.
       this->captured_pcm_->reset();
+    } else if (speech_onset) {
+      // VAD fires near the start of speech. A model hit needs the full history.
+      this->trim_history_locked_(30);
     }
+    this->speech_pending_ = this->speech_armed_ = false;
     this->verifying_ = verify;
     this->connected_ = false;
     this->stop_requested_ = false;
@@ -332,19 +359,11 @@ void HearthVoice::capture_audio_(const microphone::AudioCapture &capture) {
   if (this->muted_ || capture.data.empty()) {
     return;
   }
-  if (!this->session_active_) {
+  if (!this->session_active_ ||
+      (this->speech_trigger_ && this->verifying_ && this->stop_requested_ && this->drain_playback_)) {
     if (this->verify_wake_) {
-      // VAD fires near the start of speech, microWakeWord near the end.
-      const size_t history = MIC_FRAME_BYTES * (this->speech_trigger_ ? 30 : 90);
       this->captured_pcm_->write(capture.data.data(), capture.data.size());
-      while (this->captured_pcm_->available() > history) {
-        size_t size;
-        void *old = this->captured_pcm_->receive_acquire(size, this->captured_pcm_->available() - history);
-        if (!old) {
-          break;
-        }
-        this->captured_pcm_->receive_release(old);
-      }
+      this->trim_history_locked_(90);
     }
     return;
   }
@@ -353,6 +372,18 @@ void HearthVoice::capture_audio_(const microphone::AudioCapture &capture) {
           capture.data.size()) {
     ESP_LOGW(TAG, "Microphone queue filled before the network could catch up");
     this->stop_session_locked_(true);
+  }
+}
+
+void HearthVoice::trim_history_locked_(size_t frames) {
+  const size_t history = MIC_FRAME_BYTES * frames;
+  while (this->captured_pcm_->available() > history) {
+    size_t size;
+    void *old = this->captured_pcm_->receive_acquire(size, this->captured_pcm_->available() - history);
+    if (!old) {
+      break;
+    }
+    this->captured_pcm_->receive_release(old);
   }
 }
 
@@ -365,6 +396,8 @@ void HearthVoice::fail_session_(const char *reason) {
 }
 
 void HearthVoice::stop_session_locked_(bool error) {
+  this->speech_pending_ = false;
+  this->speech_armed_ = false;
   this->stop_requested_ = true;
   this->drain_playback_ = false;
   this->captured_pcm_->reset();
@@ -398,7 +431,11 @@ void HearthVoice::play_audio_() {
       } else if (this->session_active_ && !this->worker_running_ && this->stop_requested_ &&
                  this->speaker_->is_stopped()) {
         this->session_active_ = false;
-        this->captured_pcm_->reset();
+        if (this->speech_trigger_ && this->verifying_ && this->drain_playback_) {
+          this->trim_history_locked_(90);
+        } else {
+          this->captured_pcm_->reset();
+        }
         this->playback_pcm_->reset();
         if (this->drain_playback_) {
           this->phase_ = Phase::IDLE;

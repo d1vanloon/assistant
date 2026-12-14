@@ -53,7 +53,7 @@ class HearthVoice : public Component {
   static constexpr size_t PLAYBACK_OUTPUT_WORDS = PLAYBACK_INPUT_SAMPLES * 3 * 2;
 
   static void session_task_(void *context);
-  void start_session_(bool verify);
+  void start_session_(bool verify, bool speech_onset = false);
   void run_session_();
   static void socket_event_(void *context, esp_event_base_t base, int32_t event, void *data);
   void handle_socket_event_(int32_t event, const esp_websocket_event_data_t *data);
@@ -61,6 +61,8 @@ class HearthVoice : public Component {
   void receive_control_(const uint8_t *data, size_t size);
   void receive_audio_(const uint8_t *data, size_t size);
   void capture_audio_(const microphone::AudioCapture &capture);
+  void trim_history_locked_(size_t frames);
+  void update_speech_trigger_();
 
   void fail_session_(const char *reason);
   void stop_session_locked_(bool error);
@@ -80,6 +82,8 @@ class HearthVoice : public Component {
   bool speech_trigger_{false};
   uint32_t last_speech_{0};
   bool speech_armed_{false};
+  uint32_t pending_onset_{0};
+  bool speech_pending_{false};
 
   // Shared by the ESPHome loop, the two WebSocket tasks and the microphone callback.
   std::mutex state_mutex_;

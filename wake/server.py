@@ -1,30 +1,72 @@
 """Local, single-worker transcription of fixed-length Voice PE wake clips."""
 
 import json
+import math
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
-from faster_whisper import WhisperModel
+import onnx_asr
+import onnxruntime as ort
 
 
 CLIP_BYTES = 120 * 640  # 2.4 seconds, mono PCM16LE at 16 kHz
+MODEL = "nemo-parakeet-tdt-0.6b-v2"
+
+
+def load_model(device, path="/model"):
+    if device not in ("cpu", "cuda"):
+        raise ValueError(f"WAKE_DEVICE must be cpu or cuda, got {device!r}")
+    cuda = device == "cuda"
+    if cuda:
+        ort.preload_dlls(directory="")
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 4
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    recognizer = onnx_asr.load_model(
+        MODEL, path=path, quantization=None if cuda else "int8",
+        providers=["CUDAExecutionProvider" if cuda else "CPUExecutionProvider"],
+        sess_options=options,
+    ).with_timestamps()
+    # ONNX Runtime can silently fall back to CPU if CUDA libraries are missing.
+    if cuda and "CUDAExecutionProvider" not in recognizer.asr._encoder.get_providers():
+        raise RuntimeError("Parakeet encoder could not start on CUDA")
+    return recognizer
+
+
+def wake_words(result):
+    # Parakeet splits words into pieces with a leading space at word boundaries.
+    # Exclude punctuation from timing: a trailing comma can span the pause or
+    # even the beginning of the next word. Preserve internal punctuation.
+    words = []
+    pieces = []
+    for token, end, logprob in zip(result.tokens, result.end_timestamps, result.logprobs, strict=True):
+        if token.startswith(" ") and pieces:
+            words.append(combine(pieces))
+            if len(words) == 5:
+                return words
+            pieces = []
+        if token.strip():
+            pieces.append((token.strip(), end, logprob))
+    if pieces:
+        words.append(combine(pieces))
+    return words
+
+
+def combine(pieces):
+    letters = [(end, score) for text, end, score in pieces if any(c.isalnum() for c in text)]
+    if not letters:
+        return dict(text="", end=0, confidence=0)
+    return dict(
+        text="".join(text for text, _, _ in pieces),
+        end=min(letters[-1][0], CLIP_BYTES / 32000),
+        confidence=math.exp(sum(score for _, score in letters) / len(letters)),
+    )
 
 
 def transcribe(pcm):
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
-    # Never prime Whisper with the expected phrases. It must hear them independently.
-    segments, _ = model.transcribe(
-        audio, language="en", beam_size=3, temperature=0,
-        condition_on_previous_text=False, word_timestamps=True,
-    )
-    words = []
-    for segment in segments:
-        if segment.no_speech_prob > 0.6:
-            return []
-        for word in segment.words:
-            words.append(dict(text=word.word, end=word.end, confidence=word.probability))
-    return words
+    return wake_words(model.recognize(audio))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -35,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/healthz":
             return self.send_error(404)
-        self.reply({"model": "base.en"})
+        self.reply({"model": MODEL})
 
     def do_POST(self):
         if self.path != "/transcribe":
@@ -61,13 +103,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     device = os.environ.get("WAKE_DEVICE", "cpu")
-    if device == "cuda":
-        model = WhisperModel("/model", device="cuda", compute_type="float16")
-        # Exercise CUDA libraries loaded by inference before accepting requests.
-        transcribe(bytes(CLIP_BYTES))
-    elif device == "cpu":
-        model = WhisperModel("/model", device="cpu", compute_type="int8", cpu_threads=4)
-    else:
-        raise SystemExit(f"WAKE_DEVICE must be cpu or cuda, got {device!r}")
+    model = load_model(device)
+    transcribe(bytes(CLIP_BYTES))
     print(f"Wake verifier ready (device={device})", flush=True)
     HTTPServer(("", 8090), Handler).serve_forever()

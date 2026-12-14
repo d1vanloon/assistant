@@ -1,0 +1,6 @@
+NVIDIA Parakeet TDT 0.6B v2 by NVIDIA
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+ONNX export and int8 quantization by istupakov
+https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx
+Used under CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Hearth uses the exported weights unchanged.

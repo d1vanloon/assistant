@@ -60,6 +60,28 @@ func TestWakeOffset(t *testing.T) {
 	}
 }
 
+func TestParakeetWake(t *testing.T) {
+	// Split tokens and trailing punctuation have already been grouped by the verifier.
+	words := []wakeWord{{"Hey", 0.72, 0.999}, {"Jarvis,", 1.36, 0.999}, {"turn", 1.84, 0.999}}
+	if offset, ok := wakeOffset(words, []string{"hey jarvis"}); !ok || offset != 39680 {
+		t.Fatalf("wrong Jarvis boundary %d, %v", offset, ok)
+	}
+	for _, spelling := range []string{"OK,", "Okay"} {
+		words[0].Text = spelling
+		for _, phrase := range []string{"ok jarvis", "okay jarvis"} {
+			if _, ok := wakeOffset(words, []string{phrase}); !ok {
+				t.Errorf("%q did not match %q", spelling, phrase)
+			}
+		}
+	}
+	for _, text := range []string{"Okayish", "Okra", "Okay then"} {
+		words[0].Text = text
+		if _, ok := wakeOffset(words, []string{"ok jarvis"}); ok {
+			t.Errorf("false match on %q", text)
+		}
+	}
+}
+
 func dialWake(t *testing.T, ctx context.Context, a *app, clip []byte) *websocket.Conn {
 	t.Helper()
 	srv := httptest.NewServer(a.routes())

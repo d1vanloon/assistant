@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
   V[Voice PE] <-->|16 kHz PCM| H[Hearth]
-  H <-->|Optional wake clip and word timings| W[Local Whisper]
+  H <-->|Optional wake clip and word timings| W[Local Parakeet]
   B[Browser mic] <-->|16 kHz PCM| H
   A[Assist STT and TTS] <--> C[Conversation entity]
   C <-->|JSON turns| H
@@ -35,12 +35,12 @@ flowchart LR
 
 In the optional server-checked modes, the first part of step 1 uses a device-only WebSocket at `/api/voice/wake`. This separate route prevents older Hearth servers from treating speech candidates as direct starts. The regular `/api/voice` route still supports the center button, local-only detection, legacy firmware and browser authentication. A device key grants direct access. Phrase verification reduces accidental starts and provides no speaker authentication.
 
-1. The ESP32 keeps up to 600 ms of history before a speech onset, or 1.8 s before a trained wake-word hit. It sends the history and subsequent speech as 120 consecutive 640-byte frames (2.4 s total), then holds further audio in PSRAM. A button start discards idle history. Mute cancels pending work and clears the microphone queue.
-2. [Hearth](../wake.go) sends just this clip to the [private verifier](../wake/server.py) using `POST /transcribe` with raw PCM. The verifier has no expected phrase, API key or tools. It returns words with confidence and end times. A configured phrase must match the initial whole words. Single words require higher confidence. The seven-second deadline covers both receiving the clip and inference.
-3. A mismatch sends only `end`. A disabled or failing verifier sends `error` and `end`. Either path discards the recording without starting discovery or Live. The device waits for a new speech onset in speech mode.
+1. The ESP32 keeps a rolling 1.8 s history. Speech mode arms after 300 ms of quiet, filters brief activity spikes and sends up to 600 ms of history on speech onset. It counts quiet time during verification so a fresh onset in the last 300 ms can still trigger after rejection. When idle, a trained wake-word hit also triggers a check with up to 1.8 s of history. Verified mode uses only this trained trigger. It sends the history and subsequent speech as 120 consecutive 640-byte frames (2.4 s total), then holds further audio in PSRAM. A button start discards idle history. Mute cancels pending work and clears the microphone queue.
+2. [Hearth](../wake.go) sends just this clip to the [private verifier](../wake/server.py) using `POST /transcribe` with raw PCM. The verifier has no expected phrase, API key or tools. Parakeet groups subword tokens at spaces and returns up to five words. Word confidence is the geometric mean of token probabilities, and the end time excludes trailing punctuation. A configured phrase must match the initial whole words. The initial spellings “OK” and “okay” are equivalent. Single words require higher confidence. The seven-second deadline covers both receiving the clip and inference.
+3. A mismatch sends only `end`. A disabled or failing verifier sends `error` and `end`. Neither path starts discovery or Live. On a mismatch, speech mode keeps only the usual rolling history from audio recorded after the clip. Errors clear the queue.
 4. Only an accepted candidate proceeds to step 2 of Live startup. Hearth sends audio from 120 ms before the estimated phrase end through the end of the clip, then signals `ready`. The small overlap protects the first syllable of the command and may include the end of the wake word. The device resumes with frame 121 on the same socket. A timeout or overflow aborts the attempt.
 
-The optional Compose service downloads an English model at build time and runs offline. It defaults to CPU and supports [NVIDIA GPU acceleration](../README.md#nvidia-acceleration-for-wake-phrases). Speech mode can transmit ordinary conversations to the Hearth host. No clip or transcription is saved by Hearth or the verifier. See [setup and tradeoffs](../firmware/README.md#choose-a-wake-word) and [wake integration tests](../wake_test.go).
+The optional Compose service downloads [Parakeet TDT 0.6B v2](../wake/NOTICE) at build time and runs offline. It defaults to CPU and supports [NVIDIA GPU acceleration](../README.md#nvidia-acceleration-for-wake-phrases). Speech mode can transmit ordinary conversations to the Hearth host. No clip or transcription is saved by Hearth or the verifier. See [setup and tradeoffs](../firmware/README.md#choose-a-wake-word) and [wake integration tests](../wake_test.go).
 
 ## Client protocol
 

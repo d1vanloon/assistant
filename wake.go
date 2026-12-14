@@ -24,6 +24,14 @@ type wakeWord struct {
 	Confidence float64 `json:"confidence"`
 }
 
+// ASR alternates between the two spellings, even for the same speaker.
+func canonicalWakePhrase(s string) string {
+	if s == "ok" || strings.HasPrefix(s, "ok ") {
+		return "okay" + s[2:]
+	}
+	return s
+}
+
 // Match only complete words at the beginning of the utterance. When aliases
 // overlap, prefer the longest match. Keep 120 ms of overlap for connected speech.
 func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
@@ -44,7 +52,7 @@ func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
 		}
 		prefix += strings.ToLower(token)
 		for _, phrase := range phrases {
-			if phrase == prefix && (i > 0 || word.Confidence >= 0.7) {
+			if canonicalWakePhrase(phrase) == canonicalWakePhrase(prefix) && (i > 0 || word.Confidence >= 0.7) {
 				offset = max(0, int(lastEnd*16000)-1920) * 2
 			}
 		}

@@ -1,8 +1,8 @@
 substitutions:
   # local, verified (check the model's hits), or speech (check speech onsets).
   # Speech mode sends short clips of ordinary speech to Hearth. See README.
-  wake_mode: local
-  wake_word_model: okay_nabu
+  wake_mode: verified
+  wake_word_model: hey_jarvis
 
 esphome:
   name: hearth-voice-pe
@@ -41,6 +41,11 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret ota_encryption_key
 
 external_components:
   - source:
