@@ -17,6 +17,7 @@ services:
     environment:
       HEARTH_ADMIN_KEY: ${HEARTH_ADMIN_KEY:?Generate a key in .env first}
       HEARTH_WAKE_URL: http://wake:8090
+      HEARTH_LOG_CONVERSATION_TEXT: ${HEARTH_LOG_CONVERSATION_TEXT:-false}
     volumes:
       - hearth-data:/data
     read_only: true

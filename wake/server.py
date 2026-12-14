@@ -1,8 +1,12 @@
 """Local, single-worker transcription of fixed-length Voice PE wake clips."""
 
 import json
+import logging
 import math
 import os
+import re
+import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
@@ -12,6 +16,17 @@ import onnxruntime as ort
 
 CLIP_BYTES = 120 * 640  # 2.4 seconds, mono PCM16LE at 16 kHz
 MODEL = "nemo-parakeet-tdt-0.6b-v2"
+LOGGER = logging.getLogger("wake-verifier")
+
+
+def log_event(level, event, **fields):
+    LOGGER.log(level, json.dumps({
+        "time": datetime.now(timezone.utc).isoformat(),
+        "level": logging.getLevelName(level),
+        "service": "wake-verifier",
+        "msg": event,
+        **fields,
+    }))
 
 
 def load_model(device, path="/model"):
@@ -82,15 +97,42 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/transcribe":
             return self.send_error(404)
+        start = time.monotonic()
+        session_id = self.headers.get("X-Hearth-Session-ID", "")
+        fields = {"session_id": session_id} if re.fullmatch(r"[0-9a-f]{32}", session_id) else {}
         if self.headers.get("Content-Length") != str(CLIP_BYTES):
+            log_event(logging.WARNING, "wake_clip_rejected", reason="invalid_content_length", **fields)
             return self.send_error(400)
-        clip = self.rfile.read(CLIP_BYTES)
+        try:
+            clip = self.rfile.read(CLIP_BYTES)
+        except OSError as exc:
+            log_event(logging.WARNING, "wake_clip_read_failed", error_type=type(exc).__name__, **fields)
+            return
         if len(clip) != CLIP_BYTES:
+            log_event(logging.WARNING, "wake_clip_rejected", reason="incomplete_clip",
+                      audio_bytes=len(clip), **fields)
             return self.send_error(400)
-        self.reply({"words": transcribe(clip)})
+        log_event(logging.INFO, "wake_transcription_started", audio_ms=CLIP_BYTES // 32, **fields)
+        inference_start = time.monotonic()
+        try:
+            words = transcribe(clip)
+            data = json.dumps({"words": words}, allow_nan=False).encode()
+        except Exception as exc:
+            log_event(logging.ERROR, "wake_transcription_failed", error_type=type(exc).__name__,
+                      duration_ms=round((time.monotonic() - start) * 1000), **fields)
+            return self.send_error(500)
+        log_event(logging.INFO, "wake_transcription_completed", word_count=len(words),
+                  duration_ms=round((time.monotonic() - start) * 1000),
+                  inference_ms=round((time.monotonic() - inference_start) * 1000), **fields)
+        try:
+            self.reply_json(data)
+        except OSError as exc:
+            log_event(logging.WARNING, "wake_response_write_failed", error_type=type(exc).__name__, **fields)
 
     def reply(self, result):
-        data = json.dumps(result, allow_nan=False).encode()
+        self.reply_json(json.dumps(result, allow_nan=False).encode())
+
+    def reply_json(self, data):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -98,12 +140,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def log_message(self, *args):
-        pass  # Don't log speech activity.
+        pass  # Use explicit events so liveness probes and raw request lines stay out of the logs.
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     device = os.environ.get("WAKE_DEVICE", "cpu")
+    start = time.monotonic()
+    log_event(logging.INFO, "wake_verifier_starting", device=device, model=MODEL)
     model = load_model(device)
     transcribe(bytes(CLIP_BYTES))
-    print(f"Wake verifier ready (device={device})", flush=True)
-    HTTPServer(("", 8090), Handler).serve_forever()
+    with HTTPServer(("", 8090), Handler) as server:
+        log_event(logging.INFO, "wake_verifier_ready", device=device, model=MODEL,
+                  duration_ms=round((time.monotonic() - start) * 1000))
+        server.serve_forever()

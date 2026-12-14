@@ -25,7 +25,19 @@ docker compose up --build -d
 4. For other devices, publish the service to a reachable private interface. Compose initially binds only to loopback. Add `HEARTH_BIND=192.168.1.50` to `.env` using the Docker host's own LAN address and rerun `docker compose up -d`. Use that address instead of localhost after changing the binding. Prefer a trusted TLS reverse proxy with WebSocket upgrade support and the original Host header. Keep the service off the public internet. HTTP and ws transmit audio and keys in clear text.
 5. **Settings → Show device keys** reveals separate Voice PE and Assist keys. Follow the [Voice PE build, USB install and recovery guide](firmware/README.md) and [Home Assistant Assist guide](docs/home-assistant.md). Neither needs the admin key or OpenAI key.
 
-Use `docker compose logs -f hearth` for startup errors, `GET /healthz` for liveness, and `docker compose down` to stop. The named `hearth-data` volume contains plaintext provider credentials in `/data/config.json`. Protect the Docker host, volume and backups. Keep `.env` across restarts. Changing the admin key also rotates both derived client keys. Update Assist and rebuild the device after rotation. New settings apply on the next conversation or Assist turn.
+Use `GET /healthz` for liveness and `docker compose down` to stop. The named `hearth-data` volume contains plaintext provider credentials in `/data/config.json`. Protect the Docker host, volume and backups. Keep `.env` across restarts. Changing the admin key also rotates both derived client keys. Update Assist and rebuild the device after rotation. New settings apply on the next conversation or Assist turn.
+
+### Service logs
+
+```sh
+docker compose logs --tail 100 -f hearth wake
+```
+
+Use only `hearth` if the wake verifier is disabled. With the published Compose file, add `-f compose.published.yaml` after `docker compose` and use `wake-cuda` for the NVIDIA profile.
+
+- Follow `session_id` across Hearth and Wake to see transcription timing, recognized word counts and confidence, and wake acceptance, rejection, or failure. Device-only wakes and button presses appear as device voice sessions in Hearth.
+- In Hearth, the same ID follows voice speech detection, listening and speaking states, model delegation, tool calls, and session closure. Assist uses a stable session ID for the conversation and a separate `turn_id` for each request. Tool calls include the name, outcome, and duration, including failures reported by MCP.
+- Set `HEARTH_LOG_CONVERSATION_TEXT=true` in `.env` and recreate Hearth with your usual Compose command to include recognized wake words, streamed voice transcript fragments, and Assist input and replies. This setting defaults to `false`. Audio, credentials, tool arguments, and tool results are excluded from these logs. Opting in can record ordinary room speech picked up during a wake attempt. Docker retains existing entries when you turn text logging off.
 
 ### Run published images
 
@@ -86,7 +98,7 @@ docker compose -f compose.yaml -f compose.nvidia.yaml logs wake
 
 The override gives Wake access to one GPU and builds an image with CUDA 12 libraries. On Windows, use Docker Desktop with the WSL 2 backend and an updated NVIDIA driver. On Linux, install an updated NVIDIA driver and configure the NVIDIA Container Toolkit for Docker. [Docker Desktop GPU setup](https://docs.docker.com/desktop/features/gpu/) · [NVIDIA Container Toolkit setup](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
 
-Wake logs `Wake verifier ready (device=cuda)` after a startup inference check. Use **Settings → Check connections** to check that Hearth can reach it.
+Wake logs `wake_verifier_ready` with `device` set to `cuda` after a startup inference check. Use **Settings → Check connections** to check that Hearth can reach it.
 
 To use the override automatically with `Start-Hearth.ps1` or plain `docker compose` commands, add `COMPOSE_FILE=compose.yaml;compose.nvidia.yaml` to `.env` on Windows, or `COMPOSE_FILE=compose.yaml:compose.nvidia.yaml` on Linux. To switch back to CPU, remove that line if present and run `docker compose -f compose.yaml up --build -d`.
 

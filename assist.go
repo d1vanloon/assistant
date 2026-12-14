@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -79,9 +80,11 @@ func (s *conversations) finish(h *history, user, reply string) {
 func (a *app) assist(w http.ResponseWriter, r *http.Request) {
 	var t turn
 	if !decode(w, r, &t) {
+		slog.Warn("assist_request_rejected", "reason", "invalid_json")
 		return
 	}
 	if strings.TrimSpace(t.Text) == "" || len(t.Text) > 16000 || len(t.ID) > 256 || len(t.Device) > 256 || len(t.Language) > 64 {
+		slog.Warn("assist_request_rejected", "reason", "invalid_turn")
 		fail(w, 400, "invalid turn")
 		return
 	}
@@ -90,26 +93,41 @@ func (a *app) assist(w http.ResponseWriter, r *http.Request) {
 	}
 	c := a.cfg.get()
 	if c.OpenAI == "" {
+		slog.Warn("assist_request_rejected", "reason", "missing_openai_key")
 		fail(w, 503, "configure OpenAI first")
 		return
 	}
 	h, ok := a.history.begin(t.ID)
 	if !ok {
+		slog.Warn("assist_request_rejected", "reason", "conversation_unavailable")
 		fail(w, 409, "conversation busy")
 		return
 	}
 	var speech string
 	defer func() { a.history.finish(h, t.Text, speech) }()
-	ctx, cancel := context.WithTimeout(r.Context(), 170*time.Second)
+	parent := withSessionLog(r.Context(), h.session, "assist", "turn_id", randomID())
+	ctx, cancel := context.WithTimeout(parent, 170*time.Second)
 	defer cancel()
+	log := sessionLog(ctx)
+	start := time.Now()
+	includeText := logConversationText()
+	log.Info("assist_turn_started", "model", c.TextModel, "history_items", len(h.items), "input_bytes", len(t.Text))
+	if includeText {
+		log.Info("assist_transcript", "role", "user", "text", t.Text)
+	}
 	cat := discover(ctx, c, h.session, 5*time.Second)
 	defer cat.close()
 	answer, err := a.respond(ctx, c, h.items, t, cat)
 	if err != nil {
+		log.Warn("assist_turn_failed", "duration_ms", time.Since(start).Milliseconds(), "reason", err)
 		fail(w, 502, "assistant unavailable: "+err.Error())
 		return
 	}
 	speech = answer
+	log.Info("assist_turn_completed", "duration_ms", time.Since(start).Milliseconds(), "reply_bytes", len(speech))
+	if includeText {
+		log.Info("assist_transcript", "role", "assistant", "text", speech)
+	}
 	writeJSON(w, 200, object{"conversation_id": t.ID, "speech": speech})
 }
 
@@ -125,7 +143,10 @@ func (a *app) respond(ctx context.Context, c Config, history []object, t turn, c
 		prompt += " Assist language: " + t.Language + "."
 	}
 	seen := map[string]bool{}
+	log := sessionLog(ctx)
 	for round := 0; round < 10; round++ {
+		start := time.Now()
+		log.Info("assist_model_requested", "round", round+1, "tool_count", len(cat.tools))
 		req, err := request(ctx, "POST", a.apiURL+"/responses", c.OpenAI, object{
 			"model": c.TextModel, "instructions": prompt, "tools": cat.tools, "input": input,
 			"parallel_tool_calls": false, "store": false, "include": []string{"reasoning.encrypted_content"},
@@ -168,6 +189,7 @@ func (a *app) respond(ctx context.Context, c Config, history []object, t turn, c
 				}
 			}
 		}
+		log.Info("assist_model_completed", "round", round+1, "duration_ms", time.Since(start).Milliseconds(), "tool_calls", len(calls))
 		if len(calls) == 0 {
 			if len(text) == 0 {
 				return "", errors.New("empty reply")

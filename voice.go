@@ -43,7 +43,14 @@ func (p *socketPort) capture(ctx context.Context, cancel context.CancelFunc) {
 	defer cancel()
 	for {
 		typ, b, err := p.conn.Read(ctx)
-		if err != nil || typ != websocket.MessageBinary || len(b) == 0 || len(b)%2 != 0 {
+		if err != nil {
+			if ctx.Err() == nil {
+				sessionLog(ctx).Info("voice_transport_closed", "close_status", int(websocket.CloseStatus(err)))
+			}
+			return
+		}
+		if typ != websocket.MessageBinary || len(b) == 0 || len(b)%2 != 0 {
+			sessionLog(ctx).Warn("voice_microphone_frame_rejected", "message_type", int(typ), "audio_bytes", len(b))
 			return
 		}
 		select {
@@ -57,12 +64,22 @@ func (p *socketPort) capture(ctx context.Context, cancel context.CancelFunc) {
 func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	wake := r.URL.Path == wakePath
 	key := r.Header.Get("Authorization")
+	source := "browser"
+	if wake {
+		source = "voice_pe_verifier"
+	} else if key != "" {
+		source = "device"
+	}
+	parent := withSessionLog(r.Context(), randomID(), "voice", "source", source)
+	log := sessionLog(parent)
 	if (wake || key != "") && !matches(key, a.device) {
+		log.Warn("voice_auth_rejected")
 		fail(w, 401, "invalid device key")
 		return
 	}
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
+		log.Warn("voice_upgrade_failed")
 		return
 	}
 	defer ws.CloseNow()
@@ -73,13 +90,16 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 		err := wsjson.Read(ctx, ws, &auth)
 		cancel()
 		if err != nil || auth.Type != "auth" || !matches("Bearer "+auth.Token, a.admin) {
+			log.Warn("voice_auth_rejected")
 			ws.Close(websocket.StatusPolicyViolation, "invalid admin key")
 			return
 		}
 	}
 	p := &socketPort{conn: ws, frames: make(chan []byte, 256)}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
+	log.Info("voice_session_started")
+	start := time.Now()
 	go p.capture(ctx, cancel)
 	c := a.cfg.get()
 	var initial []byte
@@ -88,6 +108,15 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && ctx.Err() == nil && (!wake || initial != nil) {
 		err = a.runVoice(ctx, p, c, initial)
+	}
+	duration := time.Since(start).Milliseconds()
+	switch {
+	case ctx.Err() != nil:
+		log.Info("voice_session_ended", "duration_ms", duration, "reason", ctx.Err())
+	case err != nil:
+		log.Warn("voice_session_failed", "duration_ms", duration, "reason", err)
+	default:
+		log.Info("voice_session_ended", "duration_ms", duration)
 	}
 	final, done := context.WithTimeout(context.Background(), 2*time.Second)
 	defer done()
@@ -126,6 +155,7 @@ func sessionStart(c Config, cat *catalog) object {
 	}}
 }
 func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []byte) error {
+	log := sessionLog(parent)
 	if c.OpenAI == "" {
 		return errors.New("Add an OpenAI API key in Settings to start talking.")
 	}
@@ -135,18 +165,26 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []
 	start, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
 	type connection struct {
-		ws  *websocket.Conn
-		err error
+		ws     *websocket.Conn
+		status int
+		err    error
 	}
+	connecting := time.Now()
+	log.Info("live_session_connecting", "model", c.Model, "delegate_model", c.TextModel)
 	result := make(chan connection, 1)
 	go func() {
-		ws, _, err := websocket.Dial(start, a.liveURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + c.OpenAI}}, HTTPClient: outbound})
-		result <- connection{ws, err}
+		ws, res, err := websocket.Dial(start, a.liveURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + c.OpenAI}}, HTTPClient: outbound})
+		status := 0
+		if res != nil {
+			status = res.StatusCode
+		}
+		result <- connection{ws, status, err}
 	}()
 	cat := discover(ctx, c, randomID(), 4*time.Second)
 	defer cat.close()
 	conn := <-result
 	if conn.err != nil {
+		log.Warn("live_handshake_failed", "http_status", conn.status, "duration_ms", time.Since(connecting).Milliseconds())
 		return errors.New("Cannot connect to GPT-Live. Check API access and the network.")
 	}
 	ws := conn.ws
@@ -156,6 +194,7 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []
 	if wsjson.Write(start, ws, sessionStart(c, cat)) != nil || wsjson.Read(start, ws, &first) != nil || first.Type != "session.started" {
 		return errors.New("GPT-Live rejected the session. Check the models, voice and tool settings.")
 	}
+	log.Info("live_session_ready", "tool_count", len(cat.tools)+1, "duration_ms", time.Since(connecting).Milliseconds())
 	// Send the command already captured in the wake window before allowing
 	// the device to release the rest of its buffered audio.
 	if len(initial) > 0 {
@@ -172,7 +211,10 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []
 		defer close(events)
 		for {
 			var e liveEvent
-			if wsjson.Read(ctx, ws, &e) != nil {
+			if err := wsjson.Read(ctx, ws, &e); err != nil {
+				if ctx.Err() == nil {
+					log.Info("live_stream_closed", "close_status", int(websocket.CloseStatus(err)))
+				}
 				return
 			}
 			select {
@@ -259,6 +301,8 @@ func deliverResult(ctx context.Context, ws *websocket.Conn, result object, pendi
 func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan liveEvent, cat *catalog, idle time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	log := sessionLog(ctx)
+	includeText := logConversationText()
 	// One serialized worker keeps actions ordered without ever blocking audio.
 	jobs := make(chan functionCall, 8)
 	results := make(chan object)
@@ -285,9 +329,12 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 	var spoken time.Time
 	var ending voiceEnding
 	state := ""
+	lastTranscriptRole := ""
+	var lastTranscript time.Time
 	report := func(s string) {
 		if state != s {
 			state = s
+			log.Info("voice_state_changed", "state", s)
 			p.Event(ctx, s, "", "")
 		}
 	}
@@ -299,6 +346,11 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 		case now := <-tick.C:
 			closing := !ending.deadline.IsZero()
 			if pending == 0 && (now.Sub(last) > idle || (closing && !now.Before(ending.deadline))) {
+				reason := "idle_timeout"
+				if closing && !now.Before(ending.deadline) {
+					reason = "final_reply_finished"
+				}
+				log.Info("voice_session_closing", "reason", reason)
 				return nil
 			}
 			if !closing && now.Sub(spoken) > 500*time.Millisecond {
@@ -324,6 +376,7 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 			}
 			switch event.Type {
 			case "session.closed":
+				log.Info("voice_session_closing", "reason", "upstream_closed")
 				return nil
 			case "error":
 				return errors.New("GPT-Live reported a session error")
@@ -349,6 +402,13 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 					}
 					report("speaking")
 				}
+				if role != lastTranscriptRole || last.Sub(lastTranscript) > replyQuietGap {
+					log.Info("voice_speech_detected", "role", role)
+				}
+				lastTranscriptRole, lastTranscript = role, last
+				if includeText {
+					log.Info("voice_transcript_delta", "role", role, "text", event.Delta)
+				}
 				p.Event(ctx, "transcript", event.Delta, role)
 			case "session.output_audio.delta":
 				data, err := base64.StdEncoding.DecodeString(event.Delta)
@@ -356,6 +416,7 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 					return errors.New("Invalid Live audio")
 				}
 				if p.Play(ctx, data) != nil {
+					log.Info("voice_session_closing", "reason", "playback_disconnected")
 					return nil
 				}
 				if !ending.deadline.IsZero() && audiblePCM(data) {
@@ -363,6 +424,7 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 					ending.deadline = last.Add(replyQuietGap)
 				}
 			case "session.delegation.created":
+				log.Info("live_delegation_started", "delegation_id", event.Delegation.ID)
 				last = time.Now()
 				ending = voiceEnding{delegationID: event.Delegation.ID}
 				report("thinking")
@@ -384,7 +446,9 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 				seen[call.ID] = true
 				last = time.Now()
 				if call.Name == endConversation {
+					delegation := ending.delegationID
 					result := ending.request(event, pending, last)
+					log.Info("voice_end_requested", "tool", call.Name, "call_id", call.ID, "close_scheduled", delegation != "" && ending.delegationID == "")
 					if err := deliverResult(ctx, ws, result, pending); err != nil {
 						return err
 					}
@@ -392,6 +456,7 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 				}
 				ending.deadline = time.Time{}
 				pending++
+				log.Info("voice_tool_queued", "tool", call.Name, "call_id", call.ID, "delegation_id", event.DelegationID)
 				p.Event(ctx, "tool", call.Name, "")
 				jobs <- call
 			}

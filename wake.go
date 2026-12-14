@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -62,7 +64,21 @@ func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
 
 // A nil tail and nil error is a normal rejection. Only the local verifier
 // receives the clip. No model credentials, tools or expected text are sent.
-func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) ([]byte, error) {
+func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) (tail []byte, verifyErr error) {
+	log := sessionLog(parent)
+	start := time.Now()
+	log.Info("wake_verification_started", "phrase_count", len(phrases))
+	defer func() {
+		elapsed := time.Since(start).Milliseconds()
+		switch {
+		case verifyErr != nil:
+			log.Warn("wake_verification_failed", "duration_ms", elapsed, "reason", verifyErr)
+		case tail == nil:
+			log.Info("wake_rejected", "duration_ms", elapsed)
+		default:
+			log.Info("wake_accepted", "duration_ms", elapsed, "command_audio_ms", len(tail)/32)
+		}
+	}()
 	if len(phrases) == 0 {
 		return nil, errors.New("Add a Voice PE wake phrase in Hearth Settings and save it.")
 	}
@@ -89,16 +105,30 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) 
 		return nil, unavailable
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
+	if session, ok := parent.Value(sessionLogKey{}).(sessionLogging); ok {
+		req.Header.Set("X-Hearth-Session-ID", session.id)
+	}
 	res, err := send(req)
 	if err != nil {
+		log.Warn("wake_verifier_request_failed", "reason", err)
 		return nil, unavailable
 	}
 	defer res.Body.Close()
 	var result struct{ Words []wakeWord }
 	body, err := io.ReadAll(io.LimitReader(res.Body, 16385))
 	if err != nil || len(body) > 16384 || json.Unmarshal(body, &result) != nil || result.Words == nil || ctx.Err() != nil {
+		log.Warn("wake_verifier_invalid_response")
 		return nil, unavailable
 	}
+	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words))}
+	for _, word := range result.Words {
+		attrs := []any{"end_seconds", word.End, "confidence", word.Confidence}
+		if logConversationText() {
+			attrs = append(attrs, "text", word.Text)
+		}
+		wordAttrs = append(wordAttrs, slog.Group("word_"+strconv.Itoa(len(wordAttrs)), attrs...))
+	}
+	log.LogAttrs(ctx, slog.LevelInfo, "wake_speech_recognized", wordAttrs...)
 	offset, ok := wakeOffset(result.Words, phrases)
 	if !ok {
 		return nil, nil

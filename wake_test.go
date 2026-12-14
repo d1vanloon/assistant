@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -162,6 +163,9 @@ func TestWakeRejectedBeforeDiscoveryOrLive(t *testing.T) {
 			local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tt.size != wakeClipBytes {
 					t.Error("invalid audio reached verifier")
+				}
+				if id, err := hex.DecodeString(r.Header.Get("X-Hearth-Session-ID")); err != nil || len(id) != 16 {
+					t.Error("wake request is missing a valid session ID")
 				}
 				w.WriteHeader(tt.status)
 				io.WriteString(w, tt.response)

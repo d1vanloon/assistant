@@ -212,10 +212,12 @@ func (m *mcpClient) discover(ctx context.Context) ([]mcpTool, error) {
 	}
 	return nil, errors.New("too many tool pages")
 }
-func (m *mcpClient) call(ctx context.Context, name string, params object) (string, error) {
+func (m *mcpClient) call(ctx context.Context, name string, params object) (toolResult, error) {
 	var result json.RawMessage
 	if err := m.rpc(ctx, "tools/call", object{"name": name, "arguments": params}, &result); err != nil {
-		return "", err
+		return toolResult{}, err
 	}
-	return string(result), nil
+	var status struct{ IsError bool }
+	reportedError := json.Unmarshal(result, &status) == nil && status.IsError
+	return toolResult{output: string(result), reportedError: reportedError}, nil
 }

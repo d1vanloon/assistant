@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,6 +39,7 @@ func matches(header, key string) bool {
 func require(key string, handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !matches(r.Header.Get("Authorization"), key) {
+			slog.Warn("request_auth_rejected", "route", r.Pattern)
 			fail(w, 401, "Invalid access key")
 			return
 		}
@@ -63,7 +64,8 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 func (a *app) check(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	ctx := withSessionLog(r.Context(), randomID(), "connection_check")
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	c := a.cfg.get()
 	discovered := make(chan *catalog, 1)
@@ -84,6 +86,9 @@ func (a *app) check(w http.ResponseWriter, r *http.Request) {
 	}
 	cat := <-discovered
 	defer cat.close()
+	for _, result := range checks {
+		sessionLog(ctx).Info("connection_check", "dependency", result.Name, "available", result.OK, "detail", result.Message)
+	}
 	writeJSON(w, 200, object{"checks": append(checks, cat.checks...)})
 }
 func (a *app) routes() http.Handler {
@@ -126,9 +131,11 @@ func main() {
 		printlnKey()
 		return
 	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", "hearth"))
 	key := os.Getenv("HEARTH_ADMIN_KEY")
 	if len(key) < 24 || strings.TrimSpace(key) != key {
-		log.Fatal("Set HEARTH_ADMIN_KEY to a random secret of at least 24 characters")
+		slog.Error("startup_failed", "reason", "Set HEARTH_ADMIN_KEY to a random secret of at least 24 characters")
+		os.Exit(1)
 	}
 	dir := os.Getenv("HEARTH_DATA")
 	if dir == "" {
@@ -136,14 +143,17 @@ func main() {
 	}
 	s, err := openSettings(filepath.Join(dir, "config.json"))
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("startup_failed", "error", err)
+		os.Exit(1)
 	}
 	addr := os.Getenv("HEARTH_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	log.Printf("Hearth listening on %s", addr)
-	srv := &http.Server{Addr: addr, Handler: newApp(s, key).routes(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, ReadTimeout: 15 * time.Second}
-	log.Fatal(srv.ListenAndServe())
+	a := newApp(s, key)
+	slog.Info("hearth_starting", "address", addr, "wake_verifier_configured", a.wakeURL != "", "wake_phrase_count", len(s.get().WakePhrases), "log_conversation_text", logConversationText())
+	srv := &http.Server{Addr: addr, Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, ReadTimeout: 15 * time.Second}
+	slog.Error("server_stopped", "error", srv.ListenAndServe())
+	os.Exit(1)
 }
 func printlnKey() { io.WriteString(os.Stdout, "HEARTH_ADMIN_KEY="+randomID()+randomID()+"\n") }
