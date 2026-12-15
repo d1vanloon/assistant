@@ -17,6 +17,7 @@ namespace esphome::hearth_voice {
 static const char *const TAG = "hearth_voice";
 static constexpr uint32_t CONNECT_TIMEOUT_MS = 6000;
 static constexpr uint32_t ERROR_FEEDBACK_MS = 2000;
+static constexpr float MAX_VOLUME = 0.85f;
 static constexpr uint8_t TEXT_FRAME = 0x01;
 static constexpr uint8_t BINARY_FRAME = 0x02;
 static constexpr uint8_t CLOSE_FRAME = 0x08;
@@ -117,11 +118,13 @@ void HearthVoice::model_detected() {
 
 void HearthVoice::adjust_volume(float amount) {
   if (this->is_ready()) {
-    this->volume_ = std::clamp(this->volume_ + amount, 0.0f, 0.85f);
+    this->volume_ = std::clamp(this->volume_ + amount, 0.0f, MAX_VOLUME);
     this->speaker_->set_volume(this->volume_);
     this->volume_until_ = millis() + 900;
   }
 }
+
+float HearthVoice::volume_fraction() const { return this->volume_ / MAX_VOLUME; }
 
 void HearthVoice::start_session_(bool verify, bool speech_onset) {
   if (!this->is_ready() || this->xmos_->is_failed() || !network::is_connected()) {
@@ -559,16 +562,16 @@ void HearthVoice::update_indicator_() {
     }
   }
 
-  if (next == this->indicator_ && (next != Indicator::VOLUME || this->volume_ == this->indicated_volume_)) {
+  if (next == this->indicator_) {
     return;
   }
   this->indicator_ = next;
-  this->indicated_volume_ = this->volume_;
   if (next == Indicator::OFF) {
     this->ring_->turn_off().perform();
     return;
   }
   auto call = this->ring_->turn_on();
+  call.set_effect(next == Indicator::VOLUME ? "Volume Gauge" : "None");
   call.set_brightness(0.30f);
   switch (next) {
     case Indicator::OFFLINE:
@@ -593,7 +596,7 @@ void HearthVoice::update_indicator_() {
       call.set_rgb(1.0f, 0.10f, 0.0f).set_brightness(0.55f);
       break;
     case Indicator::VOLUME:
-      call.set_rgb(1.0f, 0.75f, 0.40f).set_brightness(0.12f + this->volume_ * 0.44f);
+      call.set_rgb(1.0f, 1.0f, 1.0f).set_color_brightness(1.0f).set_brightness(1.0f);
       break;
     case Indicator::OFF:
       break;

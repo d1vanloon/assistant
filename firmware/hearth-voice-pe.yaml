@@ -167,6 +167,18 @@ light:
     default_transition_length: 0s
     power_supply: led_power
     internal: true
+    effects:
+      - addressable_lambda:
+          name: Volume Gauge
+          update_interval: 30ms
+          lambda: |-
+            const int led_count = it.size();
+            const int lit_leds = static_cast<int>(id(hearth).volume_fraction() * led_count + 0.5f);
+            // Start at the same LED as the stock volume display.
+            const int start = led_count / 2;
+            for (int i = 0; i < led_count; ++i) {
+              it[(start + i) % led_count] = i < lit_leds ? current_color : Color::BLACK;
+            }
 
 micro_wake_word:
   id: wake_word

@@ -40,6 +40,7 @@ class HearthVoice : public Component {
   void set_muted(bool muted);
   void press_button();
   void adjust_volume(float amount);
+  float volume_fraction() const;
   void model_detected();
 
  protected:
@@ -119,7 +120,6 @@ class HearthVoice : public Component {
   bool session_mic_running_{false};
   uint32_t volume_until_{0};
   float volume_{0.60f};
-  float indicated_volume_{-1.0f};
   Indicator indicator_{Indicator::OFF};
 };
 
