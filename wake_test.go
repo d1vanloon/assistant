@@ -239,6 +239,7 @@ func TestVerifiedWakeReplaysCommand(t *testing.T) {
 }
 
 func checkReplay(t *testing.T, trigger string) {
+	t.Parallel()
 	size := wakeClipBytes
 	switch trigger {
 	case "speech":
@@ -246,7 +247,7 @@ func checkReplay(t *testing.T, trigger string) {
 	case "model":
 		size = 100 * wakeFrameBytes
 	}
-	words := []wakeWord{{"Hey", 0.5, .99}, {"Willow", 1, .99}}
+	words := []wakeWord{{"Hey,", 0.24, .96}, {"Jarvis.", .96, .99}}
 
 	a := fixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -255,7 +256,8 @@ func checkReplay(t *testing.T, trigger string) {
 	for i := range clip {
 		clip[i] = byte(i % 251)
 	}
-	later := []byte{1, 2, 3, 4}
+	later := bytes.Repeat([]byte{1, 2}, wakeFrameBytes/2)
+	reply := bytes.Repeat([]byte{3, 4}, wakeFrameBytes/2)
 	var verified atomic.Bool
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(r.Body)
@@ -284,10 +286,12 @@ func checkReplay(t *testing.T, trigger string) {
 			return
 		}
 		wsjson.Write(ctx, ws, object{"type": "session.started"})
-		expectedAudio := [][]byte{clip[28160:size]}
-		for i := size; i < len(clip); i += wakeFrameBytes {
+		var expectedAudio [][]byte
+		// 960 ms phrase minus 120 ms overlap gives a 760 ms preview tail.
+		for i := 840 * 32; i < len(clip); i += wakeFrameBytes {
 			expectedAudio = append(expectedAudio, clip[i:i+wakeFrameBytes])
 		}
+		started := time.Now()
 		for _, expected := range append(expectedAudio, later) {
 			var msg struct{ Type, Audio string }
 			if wsjson.Read(ctx, ws, &msg) != nil || msg.Type != "session.input_audio.append" || msg.Audio != base64.StdEncoding.EncodeToString(expected) {
@@ -295,22 +299,33 @@ func checkReplay(t *testing.T, trigger string) {
 				return
 			}
 		}
+		if elapsed := time.Since(started); elapsed < 1400*time.Millisecond {
+			t.Errorf("1.56 s of queued wake and command audio sent in %v", elapsed)
+		}
+		wsjson.Write(ctx, ws, object{"type": "session.output_audio.delta", "delta": base64.StdEncoding.EncodeToString(reply)})
 		wsjson.Write(ctx, ws, object{"type": "session.closed"})
 	}))
 	defer upstream.Close()
 	a.liveURL = "ws" + strings.TrimPrefix(upstream.URL, "http")
 	c := defaults()
-	c.WakePhrases = []string{"hey willow"}
+	c.WakePhrases = []string{"hey jarvis"}
 	c.OpenAI = "fake"
 	if err := a.cfg.save(c); err != nil {
 		t.Fatal(err)
 	}
 	ws := dialWakePath(t, ctx, a, clip, wakePath+"?trigger="+trigger)
-	events := []string{"ready", "listening", "end"}
+	events := []string{"ready", "listening", "audio", "end"}
 	if trigger != "" {
 		events = append([]string{"wake_accepted"}, events...)
 	}
 	for _, want := range events {
+		if want == "audio" {
+			typ, b, err := ws.Read(ctx)
+			if err != nil || typ != websocket.MessageBinary || !bytes.Equal(b, reply) {
+				t.Fatalf("missing reply audio after wake: %v", err)
+			}
+			continue
+		}
 		var msg struct{ Type string }
 		if err := wsjson.Read(ctx, ws, &msg); err != nil || msg.Type != want {
 			t.Fatalf("expected %s, got %v %v", want, msg, err)

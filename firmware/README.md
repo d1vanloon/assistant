@@ -40,7 +40,7 @@ After the USB install, use [encrypted ESPHome OTA](https://esphome.io/components
 
 ```powershell
 uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome compile firmware\hearth-voice-pe.yaml
-uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome upload firmware\hearth-voice-pe.yaml --device 192.168.1.80
+uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome upload firmware\hearth-voice-pe.yaml --device 192.168.1.181
 ```
 
 Wait for the device to reconnect, unmute and test a button start and wake phrase. Keep TCP port 3232 accessible only on your trusted LAN. The upload uses `ota_encryption_key` from your secrets file. If you lose the key, change the flash layout or cannot reach the device over Wi-Fi, repeat the USB install. [ESPHome safe mode](https://esphome.io/components/safe_mode/) also allows an OTA retry after repeated boot failures when Wi-Fi is reachable.

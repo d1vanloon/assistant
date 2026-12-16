@@ -28,7 +28,7 @@ func TestVoiceIdleFallback(t *testing.T) {
 	events <- liveEvent{Type: "session.output_transcript.delta", Delta: "Which room?"}
 	idle := replyQuietGap + 500*time.Millisecond
 	start := time.Now()
-	if err := bridge(ctx, quietPort{}, nil, events, nil, idle); err != nil {
+	if err := bridge(ctx, quietPort{}, nil, events, nil, idle, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ctx.Err() != nil || time.Since(start) < idle {

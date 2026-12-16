@@ -264,7 +264,8 @@ func TestLiveDuplex(t *testing.T) {
 			}
 		}
 		wsjson.Write(ctx, ws, object{"type": "session.started"})
-		if read("session.input_audio.append")["audio"] != "AQI=" {
+		// A quiet device sample (513) gets the 4x direct-start gain.
+		if read("session.input_audio.append")["audio"] != "BAg=" {
 			t.Error("mic bytes")
 		}
 		item := object{"type": "function_call", "name": "ask_hermes", "arguments": `{"task":"research"}`, "call_id": "c1"}

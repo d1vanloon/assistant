@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -21,8 +22,9 @@ type voicePort interface {
 	Event(context.Context, string, string, string) error
 }
 type socketPort struct {
-	conn   *websocket.Conn
-	frames chan []byte
+	conn     *websocket.Conn
+	frames   chan []byte
+	received atomic.Int64
 }
 
 func (p *socketPort) Microphone() <-chan []byte { return p.frames }
@@ -53,6 +55,7 @@ func (p *socketPort) capture(ctx context.Context, cancel context.CancelFunc) {
 			sessionLog(ctx).Warn("voice_microphone_frame_rejected", "message_type", int(typ), "audio_bytes", len(b))
 			return
 		}
+		p.received.Add(int64(len(b)))
 		select {
 		case p.frames <- b:
 		case <-ctx.Done():
@@ -102,12 +105,18 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	go p.capture(ctx, cancel)
 	c := a.cfg.get()
-	var initial []byte
+	var input *deviceInput
 	if wake {
-		initial, err = a.verifyWake(ctx, p, c.WakePhrases, r.URL.Query().Get("trigger"))
+		input, err = a.verifyWake(ctx, p, c.WakePhrases, r.URL.Query().Get("trigger"))
+	} else if key != "" {
+		// Button and local-model starts have no wake clip for calibration.
+		input = &deviceInput{gain: 4}
 	}
-	if err == nil && ctx.Err() == nil && (!wake || initial != nil) {
-		err = a.runVoice(ctx, p, c, initial)
+	if err == nil && ctx.Err() == nil && (!wake || input != nil) {
+		if input != nil {
+			input.received = &p.received
+		}
+		err = a.runVoice(ctx, p, c, input)
 	}
 	duration := time.Since(start).Milliseconds()
 	switch {
@@ -154,7 +163,7 @@ func sessionStart(c Config, cat *catalog) object {
 		}},
 	}}
 }
-func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []byte) error {
+func (a *app) runVoice(parent context.Context, p voicePort, c Config, input *deviceInput) error {
 	log := sessionLog(parent)
 	if c.OpenAI == "" {
 		return errors.New("Add an OpenAI API key in Settings to start talking.")
@@ -195,13 +204,8 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []
 		return errors.New("GPT-Live rejected the session. Check the models, voice and tool settings.")
 	}
 	log.Info("live_session_ready", "tool_count", len(cat.tools)+1, "duration_ms", time.Since(connecting).Milliseconds())
-	// Send the command already captured in the wake window before allowing
-	// the device to release the rest of its buffered audio.
-	if len(initial) > 0 {
-		if err := appendAudio(start, ws, initial); err != nil {
-			return err
-		}
-	}
+	// Release the device immediately. The paced reader prepends the wake
+	// tail to the microphone stream while the duplex bridge handles replies.
 	stop()
 	if p.Event(ctx, "ready", "", "") != nil {
 		return nil
@@ -224,7 +228,7 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, initial []
 			}
 		}
 	}()
-	err := bridge(ctx, p, ws, events, cat, time.Duration(c.Idle)*time.Second)
+	err := bridge(ctx, p, ws, events, cat, time.Duration(c.Idle)*time.Second, input)
 	// Request a final usage event even when the device disconnects first.
 	final, done := context.WithTimeout(context.Background(), time.Second)
 	defer done()
@@ -298,11 +302,17 @@ func deliverResult(ctx context.Context, ws *websocket.Conn, result object, pendi
 	return nil
 }
 
-func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan liveEvent, cat *catalog, idle time.Duration) error {
+func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan liveEvent, cat *catalog, idle time.Duration, input *deviceInput) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	log := sessionLog(ctx)
 	includeText := logConversationText()
+	mic := p.Microphone()
+	var levels audioLevels
+	if input != nil {
+		mic = input.stream(ctx, mic)
+		defer levels.report(log, "voice_audio_summary", input)
+	}
 	// One serialized worker keeps actions ordered without ever blocking audio.
 	jobs := make(chan functionCall, 8)
 	results := make(chan object)
@@ -326,6 +336,7 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	last := time.Now()
+	checkInput := last.Add(3 * time.Second)
 	var spoken time.Time
 	var ending voiceEnding
 	state := ""
@@ -344,6 +355,10 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 		case <-ctx.Done():
 			return nil
 		case now := <-tick.C:
+			if input != nil && !checkInput.IsZero() && !now.Before(checkInput) {
+				levels.report(log, "voice_audio_progress", input)
+				checkInput = time.Time{}
+			}
 			closing := !ending.deadline.IsZero()
 			if pending == 0 && (now.Sub(last) > idle || (closing && !now.Before(ending.deadline))) {
 				reason := "idle_timeout"
@@ -360,9 +375,16 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 					report("listening")
 				}
 			}
-		case audio := <-p.Microphone():
+		case audio, ok := <-mic:
+			if !ok {
+				return nil
+			}
 			if err := appendAudio(ctx, ws, audio); err != nil {
 				return err
+			}
+			if input != nil {
+				levels.inputBytes += len(audio)
+				levels.inputPeak = max(levels.inputPeak, pcmPeak(audio))
 			}
 		case result := <-results:
 			pending--
@@ -418,6 +440,10 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 				if p.Play(ctx, data) != nil {
 					log.Info("voice_session_closing", "reason", "playback_disconnected")
 					return nil
+				}
+				if input != nil {
+					levels.outputBytes += len(data)
+					levels.outputPeak = max(levels.outputPeak, pcmPeak(data))
 				}
 				if !ending.deadline.IsZero() && audiblePCM(data) {
 					last = time.Now()

@@ -75,9 +75,9 @@ func matchWake(words []wakeWord, phrases []string, size int) (offset int, extend
 	return offset, extend
 }
 
-// A nil tail and nil error is a normal rejection. Only the local verifier
+// A nil result and nil error is a normal rejection. Only the local verifier
 // receives the clip. No model credentials, tools or expected text are sent.
-func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, trigger string) (tail []byte, verifyErr error) {
+func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, trigger string) (accepted *deviceInput, verifyErr error) {
 	// Older firmware sends exactly 120 frames and understands only ready/end.
 	first := wakeClipBytes
 	switch trigger {
@@ -96,10 +96,10 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 		switch {
 		case verifyErr != nil:
 			log.Warn("wake_verification_failed", "duration_ms", elapsed, "reason", verifyErr)
-		case tail == nil:
+		case accepted == nil:
 			log.Info("wake_rejected", "duration_ms", elapsed)
 		default:
-			log.Info("wake_accepted", "duration_ms", elapsed, "command_audio_ms", len(tail)/32)
+			log.Info("wake_accepted", "duration_ms", elapsed, "command_audio_ms", len(accepted.tail)/32, "live_input_gain", accepted.gain)
 		}
 	}()
 	if len(phrases) == 0 {
@@ -130,14 +130,14 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 		offset, extend := matchWake(words, phrases, size)
 		switch {
 		case offset >= 0:
-			// Already queued frames after this window stay in p.Microphone().
-			// runVoice sends the tail before it drains those frames.
+			// Only the selected tail reaches Live. Use the known utterance
+			// to set one gain for the entire stream, including queued frames.
 			if trigger != "legacy" {
 				if err := p.Event(ctx, "wake_accepted", "", ""); err != nil {
 					return nil, err
 				}
 			}
-			return clip[offset:], nil
+			return &deviceInput{tail: clip[offset:], gain: wakeGain(clip)}, nil
 		case size < wakeClipBytes:
 			size = wakeClipBytes
 		case extend && trigger != "legacy":
@@ -174,7 +174,7 @@ func (a *app) transcribeWake(ctx context.Context, clip []byte) ([]wakeWord, erro
 		log.Warn("wake_verifier_invalid_response")
 		return nil, unavailable
 	}
-	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words)), slog.Int("audio_ms", len(clip)/32)}
+	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words)), slog.Int("audio_ms", len(clip)/32), slog.Int("peak_dbfs", dbFS(pcmPeak(clip)))}
 	for i, word := range result.Words {
 		attrs := []any{"end_seconds", word.End, "confidence", word.Confidence}
 		if logConversationText() {
