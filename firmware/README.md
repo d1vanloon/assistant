@@ -30,8 +30,8 @@ Hearth uses the Voice Preview Edition’s dual microphones, XMOS audio processor
 4. Connect the Voice PE with a USB data cable. Replace `COM5` with its actual serial port and upload. If the serial port is missing during upload, hold the center button while reconnecting USB, then release it. This replaces the stock ESP32 firmware and uses an 8 MB flash layout that fits both Voice PE flash capacities. Hearth uses the factory XMOS firmware for audio processing. The [official USB installer](https://esphome.github.io/home-assistant-voice-pe/) can restore the stock ESP32 firmware.
 
    ```powershell
-   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome upload firmware\hearth-voice-pe.yaml --device COM5
-   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome logs firmware\hearth-voice-pe.yaml --device COM5
+   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome upload firmware\hearth-voice-pe.yaml --device COM4
+   uv tool run --python 3.13 --from 'esphome==2026.11.3' esphome logs firmware\hearth-voice-pe.yaml --device COM4
    ```
 
 ### Update over Wi-Fi

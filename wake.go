@@ -18,6 +18,7 @@ const (
 	wakePath       = "/api/voice/wake"
 	wakeFrameBytes = 640
 	wakeClipBytes  = 120 * wakeFrameBytes
+	wakeLongBytes  = 200 * wakeFrameBytes
 )
 
 type wakeWord struct {
@@ -34,40 +35,62 @@ func canonicalWakePhrase(s string) string {
 	return s
 }
 
-// Match only complete words at the beginning of the utterance. When aliases
-// overlap, prefer the longest match. Keep 120 ms of overlap for connected speech.
-func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
+// Require whole words at the beginning. A short decode can complete a
+// partially spoken word, so only trust confident multi-word matches with
+// audio beyond the last word. Re-decode everything else with more context.
+func matchWake(words []wakeWord, phrases []string, size int) (offset int, extend bool) {
+	early := size < wakeClipBytes
+	offset = -1
 	var prefix string
 	var lastEnd float64
-	offset := -1
 	for i, word := range words {
-		if i >= 5 || word.End <= lastEnd || word.End > 2.4 || word.Confidence < 0.35 || word.Confidence > 1 {
+		if i >= 5 || word.End <= lastEnd || word.End*32000 > float64(size) ||
+			word.Confidence < 0.35 || word.Confidence > 1 || (early && word.Confidence < 0.95) {
 			break
 		}
 		lastEnd = word.End
 		token := strings.TrimFunc(word.Text, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) })
-		if token == "" {
+		if token == "" || strings.ContainsAny(token, " \t\r\n") {
 			break
 		}
 		if i > 0 {
 			prefix += " "
 		}
-		prefix += strings.ToLower(token)
+		prefix = canonicalWakePhrase(prefix + strings.ToLower(strings.ReplaceAll(token, "\u2019", "'")))
 		for _, phrase := range phrases {
-			if canonicalWakePhrase(phrase) == canonicalWakePhrase(prefix) && (i > 0 || word.Confidence >= 0.7) {
-				offset = max(0, int(lastEnd*16000)-1920) * 2
+			phrase = canonicalWakePhrase(phrase)
+			if size == wakeClipBytes && i >= 1 && strings.HasPrefix(phrase, prefix+" ") {
+				extend = true
 			}
+			if phrase != prefix || (i == 0 && (early || word.Confidence < 0.85)) {
+				continue
+			}
+			if early && lastEnd*32000 > float64(size-6400) {
+				continue
+			}
+			// Preserve 120 ms of overlap for connected speech.
+			offset = max(0, int(lastEnd*16000)-1920) * 2
 		}
 	}
-	return offset, offset >= 0
+	return offset, extend
 }
 
 // A nil tail and nil error is a normal rejection. Only the local verifier
 // receives the clip. No model credentials, tools or expected text are sent.
-func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) (tail []byte, verifyErr error) {
+func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, trigger string) (tail []byte, verifyErr error) {
+	// Older firmware sends exactly 120 frames and understands only ready/end.
+	first := wakeClipBytes
+	switch trigger {
+	case "speech":
+		first = 80 * wakeFrameBytes
+	case "model":
+		first = 100 * wakeFrameBytes
+	default:
+		trigger = "legacy"
+	}
 	log := sessionLog(parent)
 	start := time.Now()
-	log.Info("wake_verification_started", "phrase_count", len(phrases))
+	log.Info("wake_verification_started", "phrase_count", len(phrases), "trigger", trigger)
 	defer func() {
 		elapsed := time.Since(start).Milliseconds()
 		switch {
@@ -85,27 +108,58 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) 
 	if a.wakeURL == "" {
 		return nil, errors.New("Set HEARTH_WAKE_URL on the Hearth server to the wake verifier URL.")
 	}
-	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 9*time.Second)
 	defer cancel()
-	clip := make([]byte, 0, wakeClipBytes)
-	for len(clip) < wakeClipBytes {
-		select {
-		case frame := <-p.Microphone():
-			if len(frame) != wakeFrameBytes {
-				return nil, errors.New("Invalid Voice PE wake frame.")
+	clip := make([]byte, 0, wakeLongBytes)
+	for size := first; ; {
+		for len(clip) < size {
+			select {
+			case frame := <-p.Microphone():
+				if len(frame) != wakeFrameBytes {
+					return nil, errors.New("Invalid Voice PE wake frame.")
+				}
+				clip = append(clip, frame...)
+			case <-ctx.Done():
+				return nil, errors.New("Voice PE wake audio timed out.")
 			}
-			clip = append(clip, frame...)
-		case <-ctx.Done():
-			return nil, errors.New("Voice PE wake audio timed out.")
+		}
+		words, err := a.transcribeWake(ctx, clip)
+		if err != nil {
+			return nil, err
+		}
+		offset, extend := matchWake(words, phrases, size)
+		switch {
+		case offset >= 0:
+			// Already queued frames after this window stay in p.Microphone().
+			// runVoice sends the tail before it drains those frames.
+			if trigger != "legacy" {
+				if err := p.Event(ctx, "wake_accepted", "", ""); err != nil {
+					return nil, err
+				}
+			}
+			return clip[offset:], nil
+		case size < wakeClipBytes:
+			size = wakeClipBytes
+		case extend && trigger != "legacy":
+			if err := p.Event(ctx, "wake_more", "", ""); err != nil {
+				return nil, err
+			}
+			size = wakeLongBytes
+		default:
+			return nil, nil
 		}
 	}
+}
+
+func (a *app) transcribeWake(ctx context.Context, clip []byte) ([]wakeWord, error) {
+	log := sessionLog(ctx)
 	unavailable := errors.New("Voice PE wake verifier unavailable.")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.wakeURL+"/transcribe", bytes.NewReader(clip))
 	if err != nil {
 		return nil, unavailable
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	if session, ok := parent.Value(sessionLogKey{}).(sessionLogging); ok {
+	if session, ok := ctx.Value(sessionLogKey{}).(sessionLogging); ok {
 		req.Header.Set("X-Hearth-Session-ID", session.id)
 	}
 	res, err := send(req)
@@ -120,18 +174,14 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string) 
 		log.Warn("wake_verifier_invalid_response")
 		return nil, unavailable
 	}
-	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words))}
-	for _, word := range result.Words {
+	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words)), slog.Int("audio_ms", len(clip)/32)}
+	for i, word := range result.Words {
 		attrs := []any{"end_seconds", word.End, "confidence", word.Confidence}
 		if logConversationText() {
 			attrs = append(attrs, "text", word.Text)
 		}
-		wordAttrs = append(wordAttrs, slog.Group("word_"+strconv.Itoa(len(wordAttrs)), attrs...))
+		wordAttrs = append(wordAttrs, slog.Group("word_"+strconv.Itoa(i+1), attrs...))
 	}
 	log.LogAttrs(ctx, slog.LevelInfo, "wake_speech_recognized", wordAttrs...)
-	offset, ok := wakeOffset(result.Words, phrases)
-	if !ok {
-		return nil, nil
-	}
-	return clip[offset:], nil
+	return result.Words, nil
 }

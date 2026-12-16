@@ -1,4 +1,4 @@
-"""Local, single-worker transcription of fixed-length Voice PE wake clips."""
+"""Local, single-worker transcription of bounded Voice PE wake clips."""
 
 import json
 import logging
@@ -15,6 +15,8 @@ import onnxruntime as ort
 
 
 CLIP_BYTES = 120 * 640  # 2.4 seconds, mono PCM16LE at 16 kHz
+# Speech and model previews, legacy/full clip, long phrase continuation.
+CLIP_SIZES = {str(frames * 640): frames * 640 for frames in (80, 100, 120, 200)}
 MODEL = "nemo-parakeet-tdt-0.6b-v2"
 LOGGER = logging.getLogger("wake-verifier")
 
@@ -49,7 +51,7 @@ def load_model(device, path="/model"):
     return recognizer
 
 
-def wake_words(result):
+def wake_words(result, duration=CLIP_BYTES / 32000):
     # Parakeet splits words into pieces with a leading space at word boundaries.
     # Exclude punctuation from timing: a trailing comma can span the pause or
     # even the beginning of the next word. Preserve internal punctuation.
@@ -57,31 +59,31 @@ def wake_words(result):
     pieces = []
     for token, end, logprob in zip(result.tokens, result.end_timestamps, result.logprobs, strict=True):
         if token.startswith(" ") and pieces:
-            words.append(combine(pieces))
+            words.append(combine(pieces, duration))
             if len(words) == 5:
                 return words
             pieces = []
         if token.strip():
             pieces.append((token.strip(), end, logprob))
     if pieces:
-        words.append(combine(pieces))
+        words.append(combine(pieces, duration))
     return words
 
 
-def combine(pieces):
+def combine(pieces, duration):
     letters = [(end, score) for text, end, score in pieces if any(c.isalnum() for c in text)]
     if not letters:
         return dict(text="", end=0, confidence=0)
     return dict(
         text="".join(text for text, _, _ in pieces),
-        end=min(letters[-1][0], CLIP_BYTES / 32000),
+        end=min(letters[-1][0], duration),
         confidence=math.exp(sum(score for _, score in letters) / len(letters)),
     )
 
 
 def transcribe(pcm):
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
-    return wake_words(model.recognize(audio))
+    return wake_words(model.recognize(audio), len(pcm) / 32000)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -100,19 +102,20 @@ class Handler(BaseHTTPRequestHandler):
         start = time.monotonic()
         session_id = self.headers.get("X-Hearth-Session-ID", "")
         fields = {"session_id": session_id} if re.fullmatch(r"[0-9a-f]{32}", session_id) else {}
-        if self.headers.get("Content-Length") != str(CLIP_BYTES):
+        size = CLIP_SIZES.get(self.headers.get("Content-Length"))
+        if size is None:
             log_event(logging.WARNING, "wake_clip_rejected", reason="invalid_content_length", **fields)
             return self.send_error(400)
         try:
-            clip = self.rfile.read(CLIP_BYTES)
+            clip = self.rfile.read(size)
         except OSError as exc:
             log_event(logging.WARNING, "wake_clip_read_failed", error_type=type(exc).__name__, **fields)
             return
-        if len(clip) != CLIP_BYTES:
+        if len(clip) != size:
             log_event(logging.WARNING, "wake_clip_rejected", reason="incomplete_clip",
                       audio_bytes=len(clip), **fields)
             return self.send_error(400)
-        log_event(logging.INFO, "wake_transcription_started", audio_ms=CLIP_BYTES // 32, **fields)
+        log_event(logging.INFO, "wake_transcription_started", audio_ms=size // 32, **fields)
         inference_start = time.monotonic()
         try:
             words = transcribe(clip)
@@ -149,7 +152,8 @@ if __name__ == "__main__":
     start = time.monotonic()
     log_event(logging.INFO, "wake_verifier_starting", device=device, model=MODEL)
     model = load_model(device)
-    transcribe(bytes(CLIP_BYTES))
+    for size in CLIP_SIZES.values():
+        transcribe(bytes(size))
     with HTTPServer(("", 8090), Handler) as server:
         log_event(logging.INFO, "wake_verifier_ready", device=device, model=MODEL,
                   duration_ms=round((time.monotonic() - start) * 1000))

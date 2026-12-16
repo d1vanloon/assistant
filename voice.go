@@ -104,7 +104,7 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	c := a.cfg.get()
 	var initial []byte
 	if wake {
-		initial, err = a.verifyWake(ctx, p, c.WakePhrases)
+		initial, err = a.verifyWake(ctx, p, c.WakePhrases, r.URL.Query().Get("trigger"))
 	}
 	if err == nil && ctx.Err() == nil && (!wake || initial != nil) {
 		err = a.runVoice(ctx, p, c, initial)

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,6 +40,11 @@ func TestWakeSettings(t *testing.T) {
 }
 
 var willow = []wakeWord{{" Hey,", 0.5, 0.8}, {" Willow!", 1, 0.6}, {" turn", 1.2, 0.9}}
+
+func wakeOffset(words []wakeWord, phrases []string) (int, bool) {
+	offset, _ := matchWake(words, phrases, wakeClipBytes)
+	return offset, offset >= 0
+}
 
 func TestWakeOffset(t *testing.T) {
 	for _, tt := range []struct {
@@ -85,9 +93,14 @@ func TestParakeetWake(t *testing.T) {
 
 func dialWake(t *testing.T, ctx context.Context, a *app, clip []byte) *websocket.Conn {
 	t.Helper()
+	return dialWakePath(t, ctx, a, clip, wakePath)
+}
+
+func dialWakePath(t *testing.T, ctx context.Context, a *app, clip []byte, path string) *websocket.Conn {
+	t.Helper()
 	srv := httptest.NewServer(a.routes())
 	t.Cleanup(srv.Close)
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/voice/wake",
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+path,
 		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + a.device}}})
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +126,7 @@ func TestWakeConfigurationErrors(t *testing.T) {
 		{[]string{"hey jarvis"}, "", "HEARTH_WAKE_URL"},
 	} {
 		a := &app{wakeURL: tt.url}
-		_, err := a.verifyWake(context.Background(), nil, tt.phrases)
+		_, err := a.verifyWake(context.Background(), nil, tt.phrases, "")
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("expected guidance about %q, got %v", tt.want, err)
 		}
@@ -220,6 +233,21 @@ func TestWakeDisconnectCancelsVerifier(t *testing.T) {
 }
 
 func TestVerifiedWakeReplaysCommand(t *testing.T) {
+	for _, trigger := range []string{"", "speech", "model"} {
+		t.Run("trigger="+trigger, func(t *testing.T) { checkReplay(t, trigger) })
+	}
+}
+
+func checkReplay(t *testing.T, trigger string) {
+	size := wakeClipBytes
+	switch trigger {
+	case "speech":
+		size = 80 * wakeFrameBytes
+	case "model":
+		size = 100 * wakeFrameBytes
+	}
+	words := []wakeWord{{"Hey", 0.5, .99}, {"Willow", 1, .99}}
+
 	a := fixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -231,11 +259,11 @@ func TestVerifiedWakeReplaysCommand(t *testing.T) {
 	var verified atomic.Bool
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Equal(b, clip) || r.URL.Path != "/transcribe" || r.Header.Get("Authorization") != "" {
+		if err != nil || !bytes.Equal(b, clip[:size]) || r.URL.Path != "/transcribe" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected verification request")
 		}
 		verified.Store(true)
-		writeJSON(w, 200, object{"words": willow})
+		writeJSON(w, 200, object{"words": words})
 	}))
 	defer local.Close()
 	a.wakeURL = local.URL
@@ -256,7 +284,11 @@ func TestVerifiedWakeReplaysCommand(t *testing.T) {
 			return
 		}
 		wsjson.Write(ctx, ws, object{"type": "session.started"})
-		for _, expected := range [][]byte{clip[28160:], later} {
+		expectedAudio := [][]byte{clip[28160:size]}
+		for i := size; i < len(clip); i += wakeFrameBytes {
+			expectedAudio = append(expectedAudio, clip[i:i+wakeFrameBytes])
+		}
+		for _, expected := range append(expectedAudio, later) {
 			var msg struct{ Type, Audio string }
 			if wsjson.Read(ctx, ws, &msg) != nil || msg.Type != "session.input_audio.append" || msg.Audio != base64.StdEncoding.EncodeToString(expected) {
 				t.Error("lost, duplicated or reordered audio")
@@ -273,8 +305,12 @@ func TestVerifiedWakeReplaysCommand(t *testing.T) {
 	if err := a.cfg.save(c); err != nil {
 		t.Fatal(err)
 	}
-	ws := dialWake(t, ctx, a, clip)
-	for _, want := range []string{"ready", "listening", "end"} {
+	ws := dialWakePath(t, ctx, a, clip, wakePath+"?trigger="+trigger)
+	events := []string{"ready", "listening", "end"}
+	if trigger != "" {
+		events = append([]string{"wake_accepted"}, events...)
+	}
+	for _, want := range events {
 		var msg struct{ Type string }
 		if err := wsjson.Read(ctx, ws, &msg); err != nil || msg.Type != want {
 			t.Fatalf("expected %s, got %v %v", want, msg, err)
@@ -285,4 +321,152 @@ func TestVerifiedWakeReplaysCommand(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWakePreview(t *testing.T) {
+	for _, tc := range []struct {
+		phrase string
+		words  []wakeWord
+		fast   bool
+	}{
+		{"hey jarvis", []wakeWord{{"Hey", .56, .99}, {"Jarvis,", 1.2, .999}}, true},
+		{"hey jarvis", []wakeWord{{"Hey", .56, .99}, {"Jarvis", 1.52, .99}}, false},
+		// "Hey Jarvison" decoded as "Hey Jarvis and ..." on a truncated clip.
+		{"hey jarvis", []wakeWord{{"Hey", .56, .99}, {"Jarvis", 1.12, .83}}, false},
+		{"jarvis", []wakeWord{{"Jarvis", 1.12, .999}}, false},
+		{"hey jarvis", []wakeWord{{"I", .25, .99}, {"said", .5, .99}, {"hey", .75, .99}, {"Jarvis", 1.2, .99}}, false},
+		{"let's go", []wakeWord{{"Let’s", .5, .99}, {"go", 1.2, .99}}, true},
+	} {
+		offset, _ := matchWake(tc.words, []string{tc.phrase}, 80*wakeFrameBytes)
+		if (offset >= 0) != tc.fast {
+			t.Errorf("unexpected decision for %v", tc.words)
+		}
+	}
+}
+
+func TestWakeContinuation(t *testing.T) {
+	for _, tc := range []struct {
+		name, phrase string
+		full         []wakeWord
+		want         string
+	}{
+		{"slow", "hey jarvis", []wakeWord{{"Hey", .7, .99}, {"Jarvis", 2.1, .96}}, "wake_accepted"},
+		{"wrong name", "hey jarvis", []wakeWord{{"Hey", .7, .99}, {"Jarvizen", 1.3, .97}}, "end"},
+		{"long", "wake up my little helper", []wakeWord{{"Wake", .6, .99}, {"up", 1, .99}, {"my", 1.3, .99}}, "wake_more"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			a := fixture(t)
+			c := defaults()
+			c.WakePhrases = []string{tc.phrase}
+			if err := a.cfg.save(c); err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				words := tc.full
+				switch calls.Add(1) {
+				case 1:
+					if r.ContentLength != 80*wakeFrameBytes {
+						t.Error("bad preview size")
+					}
+					words = []wakeWord{{"Hey", .56, .99}, {"Jarvis", 1.12, .83}}
+				case 2:
+					if r.ContentLength != wakeClipBytes {
+						t.Error("bad full size")
+					}
+				case 3:
+					if r.ContentLength != wakeLongBytes {
+						t.Error("bad extended size")
+					}
+					words = append(words, wakeWord{"little", 2.25, .99}, wakeWord{"helper", 3.2, .99})
+				default:
+					t.Error("too many calls")
+				}
+				writeJSON(w, 200, object{"words": words})
+			}))
+			defer local.Close()
+			a.wakeURL = local.URL
+			ws := dialWakePath(t, ctx, a, make([]byte, wakeClipBytes), wakePath+"?trigger=speech")
+			var msg struct{ Type string }
+			if err := wsjson.Read(ctx, ws, &msg); err != nil || msg.Type != tc.want || calls.Load() != 2 {
+				t.Fatalf("unexpected decision %v %v", msg, err)
+			}
+			if tc.want == "wake_more" {
+				for i := wakeClipBytes; i < wakeLongBytes; i += wakeFrameBytes {
+					if err := ws.Write(ctx, websocket.MessageBinary, make([]byte, wakeFrameBytes)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := wsjson.Read(ctx, ws, &msg); err != nil || msg.Type != "wake_accepted" || calls.Load() != 3 {
+					t.Fatalf("long wake %v %v", msg, err)
+				}
+			}
+		})
+	}
+}
+
+// Optional real-model corpus generated by tests/wake_samples.py.
+func TestWakeSamples(t *testing.T) {
+	path := os.Getenv("HEARTH_WAKE_SAMPLES")
+	if path == "" {
+		t.Skip("set HEARTH_WAKE_SAMPLES to results.jsonl")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var positives, misses, negatives, falseStarts, fast int
+	lines := bufio.NewScanner(f)
+	for lines.Scan() {
+		var sample struct {
+			Name, Phrase string
+			Expected     bool
+			Words        [][]wakeWord
+		}
+		if err := json.Unmarshal(lines.Bytes(), &sample); err != nil {
+			t.Fatal(err)
+		}
+		if len(sample.Words) < 2 || len(sample.Words) > 3 {
+			t.Fatal("invalid corpus windows")
+		}
+		accepted := false
+		for i, words := range sample.Words {
+			size := []int{80 * wakeFrameBytes, wakeClipBytes, wakeLongBytes}[i]
+			offset, extend := matchWake(words, []string{sample.Phrase}, size)
+			if offset >= 0 {
+				accepted = true
+				if i == 0 {
+					fast++
+				}
+				break
+			}
+			if i == 1 && !extend {
+				break
+			}
+		}
+		if sample.Expected {
+			positives++
+		} else {
+			negatives++
+		}
+		if accepted != sample.Expected {
+			if accepted {
+				falseStarts++
+			} else {
+				misses++
+			}
+			t.Errorf("%s accepted=%v", sample.Name, accepted)
+		}
+	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if positives+negatives == 0 {
+		t.Fatal("empty corpus")
+	}
+	t.Logf("%d/%d misses, %d/%d false starts, %d early accepts", misses, positives, falseStarts, negatives, fast)
 }

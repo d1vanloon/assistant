@@ -1,7 +1,7 @@
 substitutions:
   # local, verified (check the model's hits), or speech (check speech onsets).
   # Speech mode sends short clips of ordinary speech to Hearth. See README.
-  wake_mode: verified
+  wake_mode: speech
   wake_word_model: hey_jarvis
 
 esphome:

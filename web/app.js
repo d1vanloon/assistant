@@ -89,13 +89,13 @@ function renderSettings() {
     </div></section>
     <section class="settings-card">
       <div class="settings-card-head"><div><div class="card-kicker">03 / VOICE PE</div><h2>Wake phrases</h2>
-        <p>Say “Hey Willow, turn on the lights” in one breath. Hearth checks the phrase locally before starting a live conversation.</p></div></div>
+        <p>Say “Hey Jarvis, turn on the lights” in one breath. Hearth checks the phrase locally before starting a live conversation.</p></div></div>
       <div class="settings-fields">
         <div><label for="wake-phrases">English phrases, one per line</label>
-          <textarea id="wake-phrases" aria-describedby="wake-help" placeholder="Hey Willow&#10;Okay computer">${escapeHtml((config.wake_phrases || []).join('\n'))}</textarea>
-          <p class="field-help" id="wake-help">Choose up to 10 short phrases of 1–5 words each. Use letters and spaces. A distinctive two-word phrase works best. Leave blank to reject all server-checked wakes.</p>
+          <textarea id="wake-phrases" aria-describedby="wake-help" placeholder="Hey Jarvis&#10;Okay computer">${escapeHtml((config.wake_phrases || []).join('\n'))}</textarea>
+          <p class="field-help" id="wake-help">Choose up to 10 short phrases of 1–5 words each. Use letters, digits, apostrophes or hyphens. Choose a distinctive two-word phrase. For unusual names, add an alternate spelling on a separate line. Leave blank to reject all server-checked wakes.</p>
         </div>
-        <p class="field-help">Requires the <strong>wake</strong> Compose profile and updated firmware. The <strong>speech</strong> mode sends 2.4 seconds of audio to Hearth at speech onset or a device model hit, including ordinary room speech. The <strong>verified</strong> mode only sends clips after a matching device model fires. Local-only firmware and button starts ignore this list.</p>
+        <p class="field-help">Requires the <strong>wake</strong> Compose profile and updated firmware. The default <strong>speech</strong> mode checks ordinary room speech on your Hearth server. Each candidate sends up to 2.4 seconds, or 4 seconds for longer phrases. The <strong>verified</strong> mode only sends clips after a matching device model fires. Local-only firmware and button starts ignore this list.</p>
       </div>
     </section>
     <section class="settings-card"><div class="settings-card-head"><div><div class="card-kicker">04 / PROVIDERS</div><h2>Hermes and MCP</h2><p>Anyone who can speak to the device can use the tools you enable. Limit access in Hermes and Home Assistant.</p></div><span class="settings-symbol">⌘</span></div><div class="settings-fields"><div class="check-row"><input type="checkbox" id="hermes-enabled" ${h.enabled ? 'checked' : ''}><label for="hermes-enabled">Enable Hermes</label></div>

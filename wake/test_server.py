@@ -4,7 +4,7 @@ import math
 from types import SimpleNamespace
 import unittest
 
-from server import wake_words
+from server import CLIP_SIZES, wake_words
 
 
 def result(tokens, ends, scores=None):
@@ -30,6 +30,13 @@ class WakeTests(unittest.TestCase):
 
     def test_clip_end(self):
         self.assertEqual(wake_words(result([" computer"], [2.56]))[0]["end"], 2.4)
+
+    def test_window_sizes(self):
+        self.assertEqual(set(CLIP_SIZES.values()), {51200, 64000, 76800, 128000})
+        for size in CLIP_SIZES.values():
+            duration = size / 32000
+            words = wake_words(result([" computer"], [duration + 0.16]), duration)
+            self.assertEqual(words[0]["end"], duration)
 
     def test_phrase_limit(self):
         words = wake_words(result([" a"] * 6, [0.2, 0.4, 0.6, 0.8, 1, 1.2]))

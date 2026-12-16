@@ -44,7 +44,7 @@ func defaults() Config {
 	return Config{
 		Model: "gpt-live-1.1", Voice: "marin", TextModel: "gpt-6-luna",
 		Instructions: "You are Hearth, a friendly home assistant. Keep spoken answers brief and use the speaker's language.",
-		WakePhrases:  []string{},
+		WakePhrases:  []string{"hey jarvis"},
 		Idle:         30, Hermes: AgentConfig{URL: "http://hermes:8642/v1", Model: "hermes-agent"},
 		MCP: []MCPConfig{{Name: "home", URL: "http://homeassistant.local:8123/api/mcp", Allow: []string{}}},
 	}
@@ -69,7 +69,10 @@ func (c Config) public() Config {
 }
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
-var validWakePhrase = regexp.MustCompile(`^[a-z]+( [a-z]+){0,4}$`)
+
+const wakeToken = `[a-z0-9]+(['-][a-z0-9]+)*`
+
+var validWakePhrase = regexp.MustCompile(`^` + wakeToken + `( ` + wakeToken + `){0,4}$`)
 
 func validURL(raw string) bool {
 	u, err := url.Parse(raw)
@@ -81,9 +84,9 @@ func (c *Config) prepare(old Config) error {
 	}
 	c.WakePhrases = append([]string{}, c.WakePhrases...)
 	for i, phrase := range c.WakePhrases {
-		phrase = strings.ToLower(strings.Join(strings.Fields(phrase), " "))
+		phrase = strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(phrase, "\u2019", "'")), " "))
 		if len(phrase) > 64 || !validWakePhrase.MatchString(phrase) {
-			return errors.New("each wake phrase needs 1–5 English words, letters and spaces only, up to 64 characters")
+			return errors.New("each wake phrase needs 1–5 English words, using letters, digits, internal apostrophes or hyphens, up to 64 characters")
 		}
 		c.WakePhrases[i] = phrase
 	}

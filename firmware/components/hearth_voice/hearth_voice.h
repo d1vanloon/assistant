@@ -14,6 +14,8 @@
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/components/voice_kit/voice_kit.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+#include "capture_queue.h"
 
 namespace esphome::hearth_voice {
 
@@ -48,13 +50,13 @@ class HearthVoice : public Component {
   enum class Indicator : uint8_t { OFF, OFFLINE, MUTED, CONNECTING, LISTENING, THINKING, SPEAKING, ERROR, VOLUME };
 
   static constexpr size_t MIC_FRAME_BYTES = 640;  // 20 ms of PCM16 at 16 kHz
-  static constexpr size_t WAKE_FRAMES = 120;  // /api/voice/wake checks exactly 2.4 s
+  enum class Trigger : uint8_t { NONE, BUTTON, MODEL, SPEECH };
   static constexpr size_t PLAYBACK_BYTES = 512 * 1024;
   static constexpr size_t PLAYBACK_INPUT_SAMPLES = 320;  // 20 ms at 16 kHz
   static constexpr size_t PLAYBACK_OUTPUT_WORDS = PLAYBACK_INPUT_SAMPLES * 3 * 2;
 
   static void session_task_(void *context);
-  void start_session_(bool verify, bool speech_onset = false);
+  void start_pending_();
   void run_session_();
   static void socket_event_(void *context, esp_event_base_t base, int32_t event, void *data);
   void handle_socket_event_(int32_t event, const esp_websocket_event_data_t *data);
@@ -62,7 +64,6 @@ class HearthVoice : public Component {
   void receive_control_(const uint8_t *data, size_t size);
   void receive_audio_(const uint8_t *data, size_t size);
   void capture_audio_(const microphone::AudioCapture &capture);
-  void trim_history_locked_(size_t frames);
   void update_speech_trigger_();
 
   void fail_session_(const char *reason);
@@ -84,11 +85,18 @@ class HearthVoice : public Component {
   uint32_t last_speech_{0};
   bool speech_armed_{false};
   uint32_t pending_onset_{0};
-  bool speech_pending_{false};
+  bool measuring_speech_{false};
+  uint64_t onset_position_{0};
+  Trigger pending_{Trigger::NONE};
+  uint64_t pending_position_{0};
+  Trigger trigger_{Trigger::NONE};
+  size_t wake_frames_{120};
+  bool accepted_{false};
 
   // Shared by the ESPHome loop, the two WebSocket tasks and the microphone callback.
   std::mutex state_mutex_;
-  std::unique_ptr<ring_buffer::RingBuffer> captured_pcm_;
+  RAMUniquePtr<uint8_t[]> capture_storage_;
+  CaptureQueue captured_pcm_;
   std::unique_ptr<ring_buffer::RingBuffer> playback_pcm_;
   Phase phase_{Phase::IDLE};
   uint32_t error_until_{0};
@@ -116,8 +124,7 @@ class HearthVoice : public Component {
   int32_t previous_sample_{0};
   bool has_previous_sample_{false};
   bool waiting_for_speaker_stop_{false};
-  bool wake_word_running_{false};
-  bool session_mic_running_{false};
+  bool capture_running_{false};
   uint32_t volume_until_{0};
   float volume_{0.60f};
   Indicator indicator_{Indicator::OFF};
