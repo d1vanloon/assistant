@@ -68,16 +68,51 @@ func matchWake(words []wakeWord, phrases []string, size int) (offset int, extend
 			if early && lastEnd*32000 > float64(size-6400) {
 				continue
 			}
-			// Preserve 120 ms of overlap for connected speech.
-			offset = max(0, int(lastEnd*16000)-1920) * 2
+			// Parakeet timestamps the final spoken token. Replaying its tail
+			// can turn the end of Jarvis into a separate name or verb.
+			offset = int(lastEnd*16000) * 2
 		}
 	}
 	return offset, extend
 }
 
+// An exact preview or an on-device model hit can justify a third local
+// decode when the full clip still has the right name in second position.
+// Never accept the name alone or substitute the disputed first word.
+func retryWakePhrase(preview, full []wakeWord, phrases []string, model bool) string {
+	if len(full) < 2 || full[1].Confidence < 0.95 {
+		return ""
+	}
+	name := strings.TrimFunc(full[1].Text, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) })
+	for _, phrase := range phrases {
+		first, second, ok := strings.Cut(phrase, " ")
+		if !ok || first == "" || !strings.EqualFold(name, second) || strings.Contains(second, " ") {
+			continue
+		}
+		if model {
+			return phrase
+		}
+		if len(preview) >= 2 && preview[0].Confidence >= 0.65 && preview[1].Confidence >= 0.9 &&
+			preview[1].End <= 1.6 {
+			if offset, _ := matchWake(preview[:2], []string{phrase}, wakeClipBytes); offset >= 0 {
+				return phrase
+			}
+		}
+	}
+	return ""
+}
+
+func confirmRetry(words []wakeWord, phrase string) int {
+	if len(words) < 2 || words[0].Confidence < 0.85 || words[1].Confidence < 0.95 || words[1].End > 2.4 {
+		return -1
+	}
+	offset, _ := matchWake(words[:2], []string{phrase}, wakeLongBytes)
+	return offset
+}
+
 // A nil result and nil error is a normal rejection. Only the local verifier
 // receives the clip. No model credentials, tools or expected text are sent.
-func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, trigger string) (accepted *deviceInput, verifyErr error) {
+func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, trigger string, micGain int) (accepted *deviceInput, verifyErr error) {
 	// Older firmware sends exactly 120 frames and understands only ready/end.
 	first := wakeClipBytes
 	switch trigger {
@@ -111,6 +146,8 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 	ctx, cancel := context.WithTimeout(parent, 9*time.Second)
 	defer cancel()
 	clip := make([]byte, 0, wakeLongBytes)
+	var preview []wakeWord
+	var retry string
 	for size := first; ; {
 		for len(clip) < size {
 			select {
@@ -128,6 +165,13 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 			return nil, err
 		}
 		offset, extend := matchWake(words, phrases, size)
+		if size == wakeLongBytes && retry != "" {
+			offset = confirmRetry(words, retry)
+		}
+		if size == wakeClipBytes && offset < 0 && !extend && trigger != "legacy" {
+			retry = retryWakePhrase(preview, words, phrases, trigger == "model")
+			extend = retry != ""
+		}
 		switch {
 		case offset >= 0:
 			// Only the selected tail reaches Live. Use the known utterance
@@ -137,8 +181,9 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 					return nil, err
 				}
 			}
-			return &deviceInput{tail: clip[offset:], gain: wakeGain(clip)}, nil
+			return &deviceInput{tail: clip[offset:], gain: wakeGain(clip, micGain)}, nil
 		case size < wakeClipBytes:
+			preview = words
 			size = wakeClipBytes
 		case extend && trigger != "legacy":
 			if err := p.Event(ctx, "wake_more", "", ""); err != nil {

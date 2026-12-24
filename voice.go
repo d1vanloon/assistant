@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -22,9 +23,11 @@ type voicePort interface {
 	Event(context.Context, string, string, string) error
 }
 type socketPort struct {
-	conn     *websocket.Conn
-	frames   chan []byte
-	received atomic.Int64
+	conn           *websocket.Conn
+	frames         chan []byte
+	received       atomic.Int64
+	verifiedDevice bool
+	duckUntil      atomic.Int64
 }
 
 func (p *socketPort) Microphone() <-chan []byte { return p.frames }
@@ -33,6 +36,9 @@ func (p *socketPort) Play(ctx context.Context, b []byte) error {
 		n := min(1280, len(b))
 		if err := p.conn.Write(ctx, websocket.MessageBinary, b[:n]); err != nil {
 			return err
+		}
+		if p.verifiedDevice && audiblePCM(b[:n]) {
+			p.duckUntil.Store(time.Now().Add(350 * time.Millisecond).UnixMilli())
 		}
 		b = b[n:]
 	}
@@ -56,6 +62,11 @@ func (p *socketPort) capture(ctx context.Context, cancel context.CancelFunc) {
 			return
 		}
 		p.received.Add(int64(len(b)))
+		// Attenuate residual speaker echo at capture time. The paced input
+		// stream can still be seconds behind, carrying the original command.
+		if p.verifiedDevice && time.Now().UnixMilli() < p.duckUntil.Load() {
+			attenuatePlaybackLeak(b)
+		}
 		select {
 		case p.frames <- b:
 		case <-ctx.Done():
@@ -98,7 +109,7 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p := &socketPort{conn: ws, frames: make(chan []byte, 256)}
+	p := &socketPort{conn: ws, frames: make(chan []byte, 256), verifiedDevice: wake}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
 	log.Info("voice_session_started")
@@ -106,11 +117,16 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	go p.capture(ctx, cancel)
 	c := a.cfg.get()
 	var input *deviceInput
+	// Older devices send unamplified PCM16 and omit this header.
+	micGain, _ := strconv.Atoi(r.Header.Get("X-Hearth-Mic-Gain"))
+	if micGain < 1 || micGain > 64 {
+		micGain = 1
+	}
 	if wake {
-		input, err = a.verifyWake(ctx, p, c.WakePhrases, r.URL.Query().Get("trigger"))
+		input, err = a.verifyWake(ctx, p, c.WakePhrases, r.URL.Query().Get("trigger"), micGain)
 	} else if key != "" {
 		// Button and local-model starts have no wake clip for calibration.
-		input = &deviceInput{gain: 4}
+		input = &deviceInput{gain: max(1, 4/micGain)}
 	}
 	if err == nil && ctx.Err() == nil && (!wake || input != nil) {
 		if input != nil {
@@ -302,6 +318,14 @@ func deliverResult(ctx context.Context, ws *websocket.Conn, result object, pendi
 	return nil
 }
 
+// Live can deliver the last word of the question just after starting its
+// answer. Only allow this overlap at the start, never extend it per delta.
+func overlapsQuestion(previousInput, replyStart, now time.Time) bool {
+	return !previousInput.IsZero() && !previousInput.After(replyStart) &&
+		replyStart.Sub(previousInput) <= 500*time.Millisecond &&
+		now.Sub(replyStart) <= 500*time.Millisecond
+}
+
 func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan liveEvent, cat *catalog, idle time.Duration, input *deviceInput) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -338,6 +362,7 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 	last := time.Now()
 	checkInput := last.Add(3 * time.Second)
 	var spoken time.Time
+	var previousInput, replyStart time.Time
 	var ending voiceEnding
 	state := ""
 	lastTranscriptRole := ""
@@ -410,14 +435,20 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 				role := "assistant"
 				if event.Type == "session.input_transcript.delta" {
 					role = "user"
-					// A follow-up supersedes even a still-in-flight close decision.
+					// Never close on a stale delegation, even during overlap.
 					ending = voiceEnding{}
-					if state == "speaking" {
-						p.Event(ctx, "clear", "", "")
-						spoken = time.Time{}
-						report("listening")
+					if input == nil || state != "speaking" || !overlapsQuestion(previousInput, replyStart, last) {
+						previousInput = last
+						if state == "speaking" {
+							p.Event(ctx, "clear", "", "")
+							spoken = time.Time{}
+							report("listening")
+						}
 					}
 				} else {
+					if state != "speaking" {
+						replyStart = last
+					}
 					spoken = last
 					if !ending.deadline.IsZero() {
 						ending.deadline = last.Add(replyQuietGap)

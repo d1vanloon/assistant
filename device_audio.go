@@ -19,6 +19,15 @@ type deviceInput struct {
 	skipped  atomic.Int64
 }
 
+// Leave the mic open for interruptions while reducing feedback by 12 dB.
+func attenuatePlaybackLeak(pcm []byte) {
+	for len(pcm) >= 2 {
+		x := int16(binary.LittleEndian.Uint16(pcm))
+		binary.LittleEndian.PutUint16(pcm, uint16(x/4))
+		pcm = pcm[2:]
+	}
+}
+
 func pcmPeak(pcm []byte) int {
 	peak := 0
 	for len(pcm) >= 2 {
@@ -37,15 +46,20 @@ func dbFS(peak int) int {
 }
 
 // Use the verified speech as a level reference. Aim for about -6 dBFS
-// peak, cap the boost at 8x and leave already loud microphones alone.
-func wakeGain(clip []byte) int {
-	return max(1, 16384/max(2048, pcmPeak(clip)))
+// peak. Distant speech on the Voice PE can peak below -55 dBFS.
+// Only boost this far after verification, never for an empty clip.
+func wakeGain(clip []byte, micGain int) int {
+	peak := pcmPeak(clip)
+	if peak == 0 {
+		return 1
+	}
+	return max(1, min(48/micGain, 16384/peak))
 }
 
 // Limit gain immediately for louder sounds, then recover slowly. Never
 // normalize each frame independently, which would pump up room noise.
 func amplifyPCM(frame []byte, peak int, gain, target float64) float64 {
-	gain = min(target, gain+0.04, max(1, 30000/float64(max(1, peak))))
+	gain = min(target, gain+max(0.04, gain*0.02), max(1, 30000/float64(max(1, peak))))
 	if gain > 1 {
 		for len(frame) >= 2 {
 			x := int16(binary.LittleEndian.Uint16(frame))
@@ -88,7 +102,7 @@ func (d *deviceInput) stream(ctx context.Context, mic <-chan []byte) <-chan []by
 			// Retire startup delay only during sustained near-silence.
 			// Keep 300 ms of the pause and some queued lead-in to the
 			// next utterance. Never skip the ongoing real-time stream.
-			if peak*d.gain <= 96 {
+			if peak <= 3 || peak*d.gain <= 96 {
 				quiet += n
 				if quiet > 300*32 && len(mic) > 5 {
 					d.skipped.Add(int64(n))

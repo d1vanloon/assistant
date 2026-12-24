@@ -23,6 +23,7 @@ static constexpr uint8_t BINARY_FRAME = 0x02;
 static constexpr uint8_t CLOSE_FRAME = 0x08;
 
 void HearthVoice::setup() {
+  this->authorization_header_ += "X-Hearth-Mic-Gain: " + std::to_string(this->mic_->get_gain_factor()) + "\r\n";
   // PSRAM holds the request while Hearth verifies the clip and opens Live.
   const size_t capacity = MIC_FRAME_BYTES * (this->verify_wake_ ? 1500 : 350);
   this->capture_storage_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(capacity);
@@ -77,7 +78,7 @@ void HearthVoice::update_speech_trigger_() {
     this->measuring_speech_ = true;
     this->pending_onset_ = now;
     // After a short gap avoid including the previous speaker's last word.
-    const size_t history_ms = std::min<uint32_t>(500, now - this->last_speech_);
+    const size_t history_ms = std::min<uint32_t>(800, now - this->last_speech_);
     this->onset_position_ = this->captured_pcm_.history(history_ms * 32);
   }
   this->last_speech_ = now;
@@ -243,7 +244,7 @@ void HearthVoice::run_session_() {
     }
     if (size != 0) {
       const int sent = esp_websocket_client_send_bin(client, reinterpret_cast<const char *>(frame.data()), size,
-                                                    pdMS_TO_TICKS(200));
+                                                    pdMS_TO_TICKS(1000));
       if (sent != static_cast<int>(size)) {
         this->fail_session_("Microphone frame send failed");
       }

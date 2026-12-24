@@ -44,10 +44,10 @@ def candidate(path):
         audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
         audio = np.interp(np.arange(0, len(audio), wav.getframerate() / 16000),
                           np.arange(len(audio)), audio)
-    # Simulate a VAD firing about 100 ms after speech starts, plus 500 ms history.
+    # Simulate a VAD firing about 100 ms after speech starts, plus 800 ms history.
     onset = np.flatnonzero(abs(audio) > max(abs(audio)) * 0.03)
     start = max(0, int(onset[0]) - 1600) if len(onset) else 0
-    return np.pad(audio[start:], (6400, 64000))[:64000].astype("<i2").tobytes()
+    return np.pad(audio[start:], (11200, 64000))[:64000].astype("<i2").tobytes()
 
 
 def main():
@@ -69,7 +69,7 @@ def main():
             phrase, expected, _ = cases[int(path.stem.split("-")[-1])]
             pcm = candidate(path)
             windows = [80, 120]
-            if len(phrase.split()) > 2:
+            if len(phrase.split()) >= 2:
                 windows.append(200)
             words = [server.transcribe(pcm[:n * 640]) for n in windows]
             print(json.dumps(dict(name=path.stem, phrase=phrase, expected=expected == "1", words=words)),

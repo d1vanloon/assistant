@@ -8,15 +8,29 @@ import (
 	"time"
 )
 
+func TestPlaybackLeak(t *testing.T) {
+	frame := []byte{0, 128, 0xff, 0x7f, 0, 0}
+	attenuatePlaybackLeak(frame)
+	if !bytes.Equal(frame, []byte{0, 224, 0xff, 0x1f, 0, 0}) {
+		t.Fatalf("incorrect signed PCM attenuation %x", frame)
+	}
+}
+
 func TestDeviceGain(t *testing.T) {
+	for _, factor := range []int{1, 4, 8, 64} {
+		frame := binary.LittleEndian.AppendUint16(nil, uint16(16*factor))
+		if got := wakeGain(frame, factor); got != max(1, 48/factor) {
+			t.Errorf("mic factor %d gave server gain %d", factor, got)
+		}
+	}
 	for _, tc := range []struct {
 		sample int16
 		gain   int
 	}{
-		{0, 8}, {-500, 8}, {4096, 4}, {-8192, 2}, {20000, 1}, {-32768, 1},
+		{0, 1}, {16, 48}, {-500, 32}, {4096, 4}, {-8192, 2}, {20000, 1}, {-32768, 1},
 	} {
 		frame := binary.LittleEndian.AppendUint16(nil, uint16(tc.sample))
-		gain := wakeGain(frame)
+		gain := wakeGain(frame, 1)
 		if gain != tc.gain {
 			t.Errorf("sample %d got gain %d, want %d", tc.sample, gain, tc.gain)
 		}
@@ -74,5 +88,22 @@ func TestDeviceCatchUp(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("input worker survived cancellation")
+	}
+}
+
+func TestLateQuestionWord(t *testing.T) {
+	start := time.Now()
+	for _, tc := range []struct {
+		before, after time.Duration
+		want          bool
+	}{
+		{188, 208, true}, // "double" / "Twenty" / "that" / "-four"
+		{159, 386, true},
+		{1000, 100, false},
+		{180, 600, false},
+	} {
+		if overlapsQuestion(start.Add(-tc.before*time.Millisecond), start, start.Add(tc.after*time.Millisecond)) != tc.want {
+			t.Errorf("unexpected overlap for %v", tc)
+		}
 	}
 }
