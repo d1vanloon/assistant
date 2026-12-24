@@ -3,7 +3,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1
 RUN pip install --no-cache-dir 'onnx-asr[hub]==0.13.0'
 # NVIDIA Parakeet TDT 0.6B v2, ONNX conversion by istupakov (CC BY 4.0).
-ENV MODEL_REVISION=109a6cdeeff6c99d6d0e487ae24cffdef58c3d84
+ENV MODEL_REVISION=5ac8d5d6b28c87dea37b33896e08e89bf2d352cb
 COPY NOTICE /app/NOTICE
 EXPOSE 8090
 CMD ["python", "server.py"]
