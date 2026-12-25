@@ -3,5 +3,7 @@
 /hearth
 /hearth.exe
 /.cache/
+/.agents/skills/
+/skills-lock.json
 __pycache__/
 *.py[cod]
