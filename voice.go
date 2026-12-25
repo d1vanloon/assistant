@@ -128,7 +128,9 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 		if input != nil {
 			input.received = &p.received
 		}
+		a.voiceSessions.Add(1)
 		err = a.runVoice(ctx, p, c, input)
+		a.voiceSessions.Add(-1)
 	}
 	duration := time.Since(start).Milliseconds()
 	switch {

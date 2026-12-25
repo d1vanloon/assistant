@@ -15,6 +15,7 @@
 #include "esphome/components/voice_kit/voice_kit.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 #include "capture_queue.h"
 
 namespace esphome::hearth_voice {
@@ -46,6 +47,8 @@ class HearthVoice : public Component {
   void model_detected();
 
  protected:
+  static constexpr uint32_t ENABLE_KEY = 0x48454152;
+  static constexpr float MAX_VOLUME = 0.85f;
   enum class Phase : uint8_t { IDLE, CONNECTING, LISTENING, THINKING, SPEAKING, ERROR };
   enum class Indicator : uint8_t { OFF, OFFLINE, MUTED, CONNECTING, LISTENING, THINKING, SPEAKING, ERROR, VOLUME };
 
@@ -56,6 +59,17 @@ class HearthVoice : public Component {
   static constexpr size_t PLAYBACK_OUTPUT_WORDS = PLAYBACK_INPUT_SAMPLES * 3 * 2;
 
   static void session_task_(void *context);
+  static void control_task_(void *context);
+  static void control_event_(void *context, esp_event_base_t, int32_t event, void *data);
+  void update_control_();
+  bool blocked_() const { return muted_ || !enabled_ || media_; }
+  ESPPreferenceObject enabled_pref_;
+  uint32_t last_report_{0};
+  bool enabled_{true}, media_{false}, idle_changed_{false};
+  int brightness_{0}, red_{255}, green_{255}, blue_{255};
+  uint32_t last_media_{0}, ack_{0};
+  bool accepted_command_{false};
+  std::string command_, report_;
   void start_pending_();
   void run_session_();
   static void socket_event_(void *context, esp_event_base_t base, int32_t event, void *data);

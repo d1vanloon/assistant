@@ -1,6 +1,14 @@
 # Hearth
 
+![Hearth](custom_components/hearth/brand/icon.png)
+
 Hearth connects a Home Assistant Voice Preview Edition or a browser to GPT-Live. A native Home Assistant conversation agent also accepts turn-based Assist requests. Both paths can control exposed devices through Home Assistant MCP and delegate longer jobs to Hermes.
+
+## Home Assistant Marketplace
+
+Choose **Add from link** and enter `https://github.com/d1vanloon/assistant` as an integration. Requires Home Assistant 2026.12 or later and a running Hearth server. [Installation and automations](docs/home-assistant.md) · [Report issues](https://github.com/d1vanloon/assistant/issues)
+
+The Assist integration also discovers each connected Voice PE running matching Hearth firmware. Control volume, audio playback, announcements, timer chimes, the RGB ring and microphone capture. Start or stop a session and track its phase, activity and hardware mute state.
 
 ## Run with Docker Compose
 

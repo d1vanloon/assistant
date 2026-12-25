@@ -10,17 +10,20 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 )
 
 //go:embed web/*.html web/*.css web/*.js
 var assets embed.FS
 
 type app struct {
+	voiceSessions            atomic.Int32
 	cfg                      *settings
 	admin, device, assistKey string
 	apiURL, liveURL          string
 	wakeURL                  string
 	history                  conversations
+	speakers                 speakers
 }
 
 func newApp(s *settings, key string) *app {
@@ -71,6 +74,9 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/assist/health", require(a.assistKey, healthy))
 	mux.HandleFunc("POST /api/assist", require(a.assistKey, a.assist))
 	mux.HandleFunc("GET /api/voice", a.voice)
+	mux.HandleFunc("GET /api/voice/control/{id}", require(a.device, a.speakers.connect))
+	mux.HandleFunc("GET /api/assist/devices", require(a.assistKey, a.deviceStatus))
+	mux.HandleFunc("POST /api/assist/devices/{id}", require(a.assistKey, a.speakers.command))
 	mux.HandleFunc("GET "+wakePath, a.voice)
 	mux.HandleFunc("POST /api/check", require(a.admin, a.check))
 	mux.HandleFunc("GET /api/keys", require(a.admin, func(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,7 @@
 # Hearth firmware for Home Assistant Voice Preview Edition
 
+[Home Assistant controls](../docs/home-assistant.md) use a persistent WebSocket alongside voice sessions. The Assist key can enable capture and start sessions. Physical mute overrides remote starts. Update the server before flashing.
+
 Hearth uses the Voice Preview Edition’s dual microphones, XMOS audio processor, internal speaker, center button, volume dial, and LED ring. The included device model detects **Hey Jarvis**. [Choose the wake mode](#choose-a-wake-word) before building. The center button starts a session directly or cancels an active one. Hearth keeps the microphone stream open while playing replies so you can interrupt or ask a follow-up without saying the wake word again.
 
 ## Build and install

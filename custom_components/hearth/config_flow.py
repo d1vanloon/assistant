@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .api import HearthApi, HearthApiError, normalize_url
+from .api import HearthApi, HearthApiError, HearthAuthError, normalize_url
 from .const import CONF_API_KEY, CONF_URL, DEFAULT_NAME, DOMAIN
 
 
@@ -19,6 +19,30 @@ class HearthConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Set up a Hearth server."""
 
     VERSION = 1
+
+    async def async_step_reauth(self, entry_data):
+        """Replace a revoked Assist key."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        entry = self._get_reauth_entry()
+        errors = {}
+        if user_input is not None:
+            try:
+                await _validate_input(self.hass, entry.data[CONF_URL], user_input[CONF_API_KEY])
+            except HearthAuthError:
+                errors["base"] = "invalid_auth"
+            except HearthApiError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(entry, data_updates=user_input)
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({
+                vol.Required(CONF_API_KEY): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+            }),
+            errors=errors,
+        )
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -34,7 +58,7 @@ class HearthConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except HearthApiError as err:
                 errors["base"] = (
                     "invalid_auth"
-                    if "key was rejected" in str(err)
+                    if isinstance(err, HearthAuthError)
                     else "cannot_connect"
                 )
             else:

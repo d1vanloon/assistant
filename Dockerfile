@@ -8,7 +8,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go test -trimpath ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /hearth . \
     && mkdir /data && chown 10001:10001 /data
 
-FROM scratch
+FROM alpine:3.23
+RUN apk add --no-cache ca-certificates espeak-ng ffmpeg
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build --chown=10001:10001 /data /data
 COPY --from=build /hearth /hearth

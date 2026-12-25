@@ -17,12 +17,14 @@ namespace esphome::hearth_voice {
 static const char *const TAG = "hearth_voice";
 static constexpr uint32_t CONNECT_TIMEOUT_MS = 6000;
 static constexpr uint32_t ERROR_FEEDBACK_MS = 2000;
-static constexpr float MAX_VOLUME = 0.85f;
+
 static constexpr uint8_t TEXT_FRAME = 0x01;
 static constexpr uint8_t BINARY_FRAME = 0x02;
 static constexpr uint8_t CLOSE_FRAME = 0x08;
 
 void HearthVoice::setup() {
+  enabled_pref_ = global_preferences->make_preference<bool>(ENABLE_KEY);
+  enabled_pref_.load(&enabled_);
   this->authorization_header_ += "X-Hearth-Mic-Gain: " + std::to_string(this->mic_->get_gain_factor()) + "\r\n";
   // PSRAM holds the request while Hearth verifies the clip and opens Live.
   const size_t capacity = MIC_FRAME_BYTES * (this->verify_wake_ ? 1500 : 350);
@@ -36,6 +38,8 @@ void HearthVoice::setup() {
   }
   this->speaker_->set_audio_stream_info(audio::AudioStreamInfo(32, 2, 48000));
   this->speaker_->set_volume(this->volume_);
+  if (xTaskCreate(control_task_, "hearth_control", 4096, this, 3, nullptr) != pdPASS)
+    ESP_LOGE(TAG, "Control transport unavailable");
   this->mic_->add_data_callback([this](const microphone::AudioCapture &capture) { this->capture_audio_(capture); });
 }
 
@@ -47,6 +51,7 @@ void HearthVoice::loop() {
       this->stop_session_locked_(true);
     }
   }
+  update_control_();
   this->update_capture_();
   if (this->speech_trigger_) {
     this->update_speech_trigger_();
@@ -59,7 +64,7 @@ void HearthVoice::loop() {
 void HearthVoice::update_speech_trigger_() {
   const auto now = millis();
   std::lock_guard lock(this->state_mutex_);
-  if (this->muted_ || !network::is_connected() || this->pending_ == Trigger::BUTTON ||
+  if (this->blocked_() || !network::is_connected() || this->pending_ == Trigger::BUTTON ||
       (this->session_active_ && (!this->verifying_ || this->accepted_ ||
                                  (this->stop_requested_ && !this->drain_playback_)))) {
     this->speech_armed_ = this->measuring_speech_ = false;
@@ -104,7 +109,12 @@ void HearthVoice::set_muted(bool muted) {
 
 void HearthVoice::press_button() {
   std::lock_guard lock(this->state_mutex_);
-  if (this->muted_ || !network::is_connected())
+  if (media_) {
+    media_ = false;
+    clear_playback_locked_();
+    return;
+  }
+  if (this->blocked_() || !network::is_connected())
     return;
   if (this->session_active_) {
     // A silent background check should never swallow a direct start.
@@ -120,7 +130,7 @@ void HearthVoice::press_button() {
 
 void HearthVoice::model_detected() {
   std::lock_guard lock(this->state_mutex_);
-  if (this->muted_ || !network::is_connected() || this->pending_ == Trigger::BUTTON ||
+  if (this->blocked_() || !network::is_connected() || this->pending_ == Trigger::BUTTON ||
       (this->session_active_ && (!this->verifying_ || this->accepted_ ||
                                  (this->stop_requested_ && !this->drain_playback_))))
     return;
@@ -149,7 +159,7 @@ void HearthVoice::start_pending_() {
   std::lock_guard lock(this->state_mutex_);
   if (this->pending_ == Trigger::NONE)
     return;
-  if (this->muted_ || !this->is_ready() || this->xmos_->is_failed() || !network::is_connected()) {
+  if (this->blocked_() || !this->is_ready() || this->xmos_->is_failed() || !network::is_connected()) {
     this->pending_ = Trigger::NONE;
     return;
   }
@@ -384,7 +394,7 @@ void HearthVoice::receive_audio_(const uint8_t *data, size_t size) {
 
 void HearthVoice::capture_audio_(const microphone::AudioCapture &capture) {
   std::lock_guard lock(this->state_mutex_);
-  if (this->muted_ || capture.data.empty()) {
+  if (this->blocked_() || capture.data.empty()) {
     return;
   }
   const bool idle = !this->session_active_ || this->stop_requested_;
@@ -506,7 +516,7 @@ void HearthVoice::update_capture_() {
   bool enabled;
   {
     std::lock_guard lock(this->state_mutex_);
-    enabled = !this->xmos_->is_failed() && !this->muted_;
+    enabled = !this->xmos_->is_failed() && !this->blocked_();
   }
   if (enabled == this->capture_running_)
     return;
@@ -559,12 +569,17 @@ void HearthVoice::update_indicator_() {
     }
   }
 
-  if (next == this->indicator_) {
+  if (next == this->indicator_ && !(next == Indicator::OFF && idle_changed_)) {
     return;
   }
   this->indicator_ = next;
   if (next == Indicator::OFF) {
-    this->ring_->turn_off().perform();
+    idle_changed_ = false;
+    if (brightness_)
+      ring_->turn_on().set_effect("None").set_rgb(red_/255.f, green_/255.f, blue_/255.f)
+          .set_brightness(brightness_/255.f).perform();
+    else
+      ring_->turn_off().perform();
     return;
   }
   auto call = this->ring_->turn_on();

@@ -21,6 +21,11 @@ class AssistTest(IsolatedAsyncioTestCase):
         async def endpoint(request):
             if request.headers.get("Authorization") != "Bearer assist":
                 return web.json_response({"error": "Invalid access key"}, status=401)
+            if request.path == "/api/assist/devices":
+                return web.json_response({"devices": {"abcdef000001": {}}, "sessions": 1})
+            if "id" in request.match_info:
+                self.requests.append(await request.read())
+                return web.json_response({"ok": True})
             if request.method == "GET":
                 return web.json_response({"ok": True})
             payload = await request.json()
@@ -32,6 +37,8 @@ class AssistTest(IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_get("/api/assist/health", endpoint)
         app.router.add_post("/api/assist", endpoint)
+        app.router.add_get("/api/assist/devices", endpoint)
+        app.router.add_post("/api/assist/devices/{id}", endpoint)
         server = TestServer(app)
         await server.start_server()
         self.addAsyncCleanup(server.close)
@@ -46,6 +53,41 @@ class AssistTest(IsolatedAsyncioTestCase):
         await HearthApi(self.session, self.url, "assist").async_check_health()
         with self.assertRaisesRegex(HearthApiError, "key was rejected"):
             await HearthApi(self.session, self.url, "wrong").async_check_health()
+
+    async def test_device_api(self):
+        api = HearthApi(self.session, self.url, "assist")
+        status = await api.async_devices()
+        self.assertEqual(status["sessions"], 1)
+        await api.async_command("abcdef000001", "media", audio=b"sample")
+        self.assertEqual(self.requests, [b"sample"])
+
+    async def test_device_entities(self):
+        from custom_components.hearth import binary_sensor, button, light, media_player, notify, sensor, switch
+        from unittest.mock import AsyncMock
+
+        device = "abcdef000001"
+        coord = Mock(config_entry=SimpleNamespace(entry_id="demo"), data={"sessions": 2, "devices": {
+            device: {"volume": 0.5, "enabled": True, "active": False, "rgb": [1, 2, 3]}
+        }}, api=AsyncMock(), async_refresh=AsyncMock())
+        entry = Mock(runtime_data=coord)
+        entities = []
+        for platform in (binary_sensor, button, light, media_player, notify, sensor, switch):
+            await platform.async_setup_entry(None, entry, entities.extend)
+        by_key = {entity.translation_key: entity for entity in entities}
+        self.assertEqual(len(by_key), 11)
+        self.assertEqual(by_key[None].native_value, 2)
+        self.assertTrue(by_key["assistant"].is_on)
+        self.assertEqual(by_key["speaker"].volume_level, 0.5)
+        await by_key["assistant"].async_turn_off()
+        coord.api.async_command.assert_awaited_with(device, "assistant", enabled=False)
+        await by_key["ring"].async_turn_on(brightness=120)
+        coord.api.async_command.assert_awaited_with(device, "light", brightness=120, rgb=(1, 2, 3))
+        await by_key["chime"].async_press()
+        coord.api.async_command.assert_awaited_with(device, "chime")
+        await by_key["announcement"].async_send_message("Ready")
+        coord.api.async_command.assert_awaited_with(device, "notify", message="Ready")
+        coord.data["devices"].clear()
+        self.assertFalse(by_key["assistant"].available)
 
     async def test_turn(self):
         entry = SimpleNamespace(data={}, entry_id="demo")

@@ -3,11 +3,17 @@
     "step": {
       "user": {
         "title": "Connect to Hearth",
-        "description": "Connect your Hearth server as an Assist conversation agent.",
+        "description": "Connect Assist and control Voice PE devices paired with Hearth.",
         "data": {
           "url": "Server URL",
           "api_key": "Assist API key",
           "name": "Name"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect to Hearth",
+        "data": {
+          "api_key": "Assist API key"
         }
       }
     },
@@ -17,7 +23,54 @@
       "cannot_connect": "Could not connect to Hearth or its health check was invalid."
     },
     "abort": {
-      "already_configured": "This Hearth server is already configured."
+      "already_configured": "This Hearth server is already configured.",
+      "reauth_successful": "Hearth authentication updated."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "active": {
+        "name": "Session active"
+      },
+      "muted": {
+        "name": "Hardware mute"
+      }
+    },
+    "button": {
+      "start": {
+        "name": "Start session"
+      },
+      "stop": {
+        "name": "Stop"
+      },
+      "chime": {
+        "name": "Timer chime"
+      }
+    },
+    "light": {
+      "ring": {
+        "name": "Idle ring"
+      }
+    },
+    "media_player": {
+      "speaker": {
+        "name": "Speaker"
+      }
+    },
+    "notify": {
+      "announcement": {
+        "name": "Announcement"
+      }
+    },
+    "sensor": {
+      "phase": {
+        "name": "Session phase"
+      }
+    },
+    "switch": {
+      "assistant": {
+        "name": "Assistant"
+      }
     }
   }
 }

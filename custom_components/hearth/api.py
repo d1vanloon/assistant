@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -13,6 +14,10 @@ from .const import DEFAULT_TIMEOUT
 
 class HearthApiError(Exception):
     """Raised when Hearth returns an invalid or unsuccessful response."""
+
+
+class HearthAuthError(HearthApiError):
+    """The key needs to be replaced."""
 
 
 def normalize_url(url: str) -> str:
@@ -55,6 +60,31 @@ class HearthApi:
         if not isinstance(payload, dict) or payload.get("ok") is not True:
             raise HearthApiError("The Hearth server returned an invalid health response")
 
+    async def async_devices(self):
+        """Older conversation-only servers have no devices endpoint."""
+        result = await self._request("GET", "/api/assist/devices", timeout=ClientTimeout(total=6))
+        if not isinstance(result, dict) or not isinstance(result.get("devices"), dict):
+            raise HearthApiError("Invalid device response")
+        if any(
+            not re.fullmatch("[0-9a-f]{12}", key) or not isinstance(state, dict)
+            for key, state in result["devices"].items()
+        ):
+            raise HearthApiError("Invalid device list")
+        return result
+
+    async def async_command(self, device, action, **fields):
+        """Send one command without retrying side effects."""
+        if action == "media":
+            body = {
+                "data": fields["audio"],
+                "headers": {**self._headers, "Content-Type": "application/octet-stream"},
+            }
+        else:
+            body = {"json": {"action": action, **fields}}
+        await self._request(
+            "POST", f"/api/assist/devices/{device}", timeout=ClientTimeout(total=30), **body
+        )
+
     async def async_process(
         self,
         *,
@@ -94,19 +124,22 @@ class HearthApi:
             async with self._session.request(
                 method,
                 f"{self._url}{path}",
-                headers=self._headers,
-                timeout=self._timeout,
+                headers=kwargs.pop("headers", self._headers),
+                timeout=kwargs.pop("timeout", self._timeout),
                 allow_redirects=False,
                 **kwargs,
             ) as response:
+                if response.status in (401, 403):
+                    raise HearthAuthError("The Hearth API key was rejected")
+                if response.status == 404 and path == "/api/assist/devices":
+                    await self.async_check_health()
+                    return {"devices": {}, "sessions": None}
                 try:
                     payload = await response.json(content_type=None)
                 except (ValueError, ClientError) as err:
                     raise HearthApiError("The Hearth server returned invalid JSON") from err
                 if response.status >= 300:
-                    if response.status in (401, 403):
-                        message = "The Hearth API key was rejected"
-                    elif isinstance(payload, dict) and payload.get("error"):
+                    if isinstance(payload, dict) and payload.get("error"):
                         message = str(payload["error"])
                     else:
                         message = f"The Hearth server returned HTTP {response.status}"

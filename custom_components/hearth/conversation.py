@@ -8,12 +8,11 @@ from homeassistant.components import conversation
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.config_entries import ConfigEntry
 
 from .api import HearthApi, HearthApiError
-from .const import CONF_API_KEY, CONF_URL, DEFAULT_NAME
+from .const import DEFAULT_NAME
 
 
 async def async_setup_entry(
@@ -22,11 +21,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Hearth conversation entity."""
-    api = HearthApi(
-        async_get_clientsession(hass),
-        entry.data[CONF_URL],
-        entry.data[CONF_API_KEY],
-    )
+    api = entry.runtime_data.api
     async_add_entities([HearthConversationEntity(entry, api)])
 
 
