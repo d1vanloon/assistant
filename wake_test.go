@@ -107,7 +107,7 @@ func dialWakePath(t *testing.T, ctx context.Context, a *app, clip []byte, path s
 	}
 	t.Cleanup(func() { ws.CloseNow() })
 	for len(clip) > 0 {
-		n := min(len(clip), wakeFrameBytes)
+		n := min(len(clip), pcmFrameBytes)
 		if err := ws.Write(ctx, websocket.MessageBinary, clip[:n]); err != nil {
 			t.Fatal(err)
 		}
@@ -243,9 +243,9 @@ func checkReplay(t *testing.T, trigger string) {
 	size := wakeClipBytes
 	switch trigger {
 	case "speech":
-		size = 80 * wakeFrameBytes
+		size = 80 * pcmFrameBytes
 	case "model":
-		size = 100 * wakeFrameBytes
+		size = 100 * pcmFrameBytes
 	}
 	words := []wakeWord{{"Hey,", 0.24, .96}, {"Jarvis.", .96, .99}}
 
@@ -256,8 +256,8 @@ func checkReplay(t *testing.T, trigger string) {
 	for i := range clip {
 		clip[i] = byte(i % 251)
 	}
-	later := bytes.Repeat([]byte{1, 2}, wakeFrameBytes/2)
-	reply := bytes.Repeat([]byte{3, 4}, wakeFrameBytes/2)
+	later := bytes.Repeat([]byte{1, 2}, pcmFrameBytes/2)
+	reply := bytes.Repeat([]byte{3, 4}, pcmFrameBytes/2)
 	var verified atomic.Bool
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(r.Body)
@@ -288,8 +288,8 @@ func checkReplay(t *testing.T, trigger string) {
 		wsjson.Write(ctx, ws, object{"type": "session.started"})
 		var expectedAudio [][]byte
 		// The 960 ms phrase leaves a 640 ms speech preview tail.
-		for i := 960 * 32; i < len(clip); i += wakeFrameBytes {
-			expectedAudio = append(expectedAudio, clip[i:i+wakeFrameBytes])
+		for i := 960 * 32; i < len(clip); i += pcmFrameBytes {
+			expectedAudio = append(expectedAudio, clip[i:i+pcmFrameBytes])
 		}
 		started := time.Now()
 		for _, expected := range append(expectedAudio, later) {
@@ -352,7 +352,7 @@ func TestWakePreview(t *testing.T) {
 		{"hey jarvis", []wakeWord{{"I", .25, .99}, {"said", .5, .99}, {"hey", .75, .99}, {"Jarvis", 1.2, .99}}, false},
 		{"let's go", []wakeWord{{"Let’s", .5, .99}, {"go", 1.2, .99}}, true},
 	} {
-		offset, _ := matchWake(tc.words, []string{tc.phrase}, 80*wakeFrameBytes)
+		offset, _ := matchWake(tc.words, []string{tc.phrase}, 80*pcmFrameBytes)
 		if (offset >= 0) != tc.fast {
 			t.Errorf("unexpected decision for %v", tc.words)
 		}
@@ -384,7 +384,7 @@ func TestWakeContinuation(t *testing.T) {
 				words := tc.full
 				switch calls.Add(1) {
 				case 1:
-					if r.ContentLength != 80*wakeFrameBytes {
+					if r.ContentLength != 80*pcmFrameBytes {
 						t.Error("bad preview size")
 					}
 					words = []wakeWord{{"Hey", .56, .99}, {"Jarvis", 1.12, .83}}
@@ -410,8 +410,8 @@ func TestWakeContinuation(t *testing.T) {
 				t.Fatalf("unexpected decision %v %v", msg, err)
 			}
 			if tc.want == "wake_more" {
-				for i := wakeClipBytes; i < wakeLongBytes; i += wakeFrameBytes {
-					if err := ws.Write(ctx, websocket.MessageBinary, make([]byte, wakeFrameBytes)); err != nil {
+				for i := wakeClipBytes; i < wakeLongBytes; i += pcmFrameBytes {
+					if err := ws.Write(ctx, websocket.MessageBinary, make([]byte, pcmFrameBytes)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -472,7 +472,7 @@ func TestWakeSamples(t *testing.T) {
 		}
 		accepted := false
 		for i, words := range sample.Words {
-			size := []int{80 * wakeFrameBytes, wakeClipBytes, wakeLongBytes}[i]
+			size := []int{80 * pcmFrameBytes, wakeClipBytes, wakeLongBytes}[i]
 			offset, extend := matchWake(words, []string{sample.Phrase}, size)
 			if offset >= 0 {
 				accepted = true

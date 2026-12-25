@@ -118,6 +118,6 @@ go run .
 
 Local runs bind to `127.0.0.1:8080` and use `./data` unless `HEARTH_LISTEN` and `HEARTH_DATA` are set. The development command generates a temporary key for that shell. Use a stable random key when pairing devices.
 
-With Node.js installed, run `node tests/playback.mjs` to check browser audio playback, interruptions and session endings without a microphone.
+With Node.js installed, run `node tests/playback.mjs` to check audio playback, interruptions and session endings. Run `node tests/settings.mjs` to check how the settings form builds the configuration payload. Both tests run without a browser, microphone or credentials.
 
 Run the separate Assist tests with `docker build -f tests/Dockerfile -t hearth-assist-test:local .`. The test image installs Home Assistant Core 2026.12.2 and its conversation dependencies. Tests exercise the configuration form and conversation handler with a local HTTP fixture. They do not connect to your home.

@@ -23,6 +23,8 @@ flowchart LR
 
 ## Live sessions
 
+[server.go](../server.go) registers the HTTP routes. [voice.go](../voice.go) authenticates clients and handles their WebSocket frames. [live.go](../live.go) manages the upstream connection and [bridge.go](../bridge.go) coordinates the two streams. The bridge loop owns session state. A separate worker executes local calls in order and returns results over a channel.
+
 1. Wake starts a fresh socket. A transport implements `voicePort` in [voice.go](../voice.go) or speaks the network protocol below. A reader collects microphone frames during startup. At 20 ms/frame the channel holds about five seconds before applying backpressure.
 2. The server loads one configuration snapshot, starts MCP discovery in parallel with connecting to the [GPT-Live primary WebSocket](https://developers.openai.com/api/reference/resources/live/primary-websocket), and sends `session.start`. The selected format is 16 kHz in both directions. No model key reaches the device.
 3. Once `session.started` arrives, Hearth forwards base64 PCM in `session.input_audio.append` and decodes `session.output_audio.delta` for playback. It forwards transcript deltas for captions. Input transcripts arriving while speaking flush queued playback. GPT-Live handles the ongoing conversation. This is an interruption heuristic, not word-accurate playback tracking.
@@ -54,7 +56,7 @@ Text events have a `type`, with optional `message` and `role`. Handle `ready`, `
 
 [tools.go](../tools.go) assembles a registry per turn or socket. Only registered functions can run. [mcp.go](../mcp.go) implements the [Streamable HTTP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), negotiating a session, paging through tools, routing namespaced calls and releasing the session. Original names are checked against the case-sensitive allowlist before publication. Up to 128 functions are exposed, in configured order. Failed discovery omits the affected server. Use connection checks to diagnose it.
 
-Hermes implements the `agent` interface through `POST /v1/chat/completions` and uses a random per-conversation `X-Hermes-Session-Id`. To support a different agent, implement `Ask` and register it in `discover`. Agent permissions remain external. The server never automatically retries an ambiguous action after a transport failure.
+[Hermes](../hermes.go) uses `POST /v1/chat/completions` and a random per-conversation `X-Hermes-Session-Id`. To support another agent, register its schema and handler with `cat.add` in `discover`. Agent permissions remain external. [The shared HTTP client](../outbound.go) rejects redirects to keep credentials on the configured endpoint. The server never automatically retries an ambiguous action after a transport failure.
 
 [assist.go](../assist.go) sends text turns through the Responses API with the same registry and `store:false`. It replays function and reasoning items within a turn, then keeps up to eight spoken exchanges in memory. A conversation expires after 30 minutes of inactivity, checked on the next request. Server restart clears that history. Up to 256 conversations are retained and overlapping requests for one ID are rejected. Home Assistant owns the chat ID. Device ID is accepted for compatibility but room inference is not implemented.
 

@@ -55,28 +55,28 @@ func TestDeviceCatchUp(t *testing.T) {
 	defer cancel()
 	// The device releases a queued command after a long, silent wake tail.
 	// Keep part of the pause, all of the command, and real-time silence.
-	d := deviceInput{tail: make([]byte, 38*wakeFrameBytes), gain: 4}
+	d := deviceInput{tail: make([]byte, 38*pcmFrameBytes), gain: 4}
 	mic := make(chan []byte, 10)
 	for i := 0; i < cap(mic); i++ {
-		mic <- bytes.Repeat([]byte{byte(100 + i), 0}, wakeFrameBytes/2)
+		mic <- bytes.Repeat([]byte{byte(100 + i), 0}, pcmFrameBytes/2)
 	}
 	stream := d.stream(ctx, mic)
 	for i := 0; i < 15; i++ {
-		if b := <-stream; len(b) != wakeFrameBytes || pcmPeak(b) != 0 {
+		if b := <-stream; len(b) != pcmFrameBytes || pcmPeak(b) != 0 {
 			t.Fatal("lost initial pause")
 		}
 	}
 	for i := 0; i < cap(mic); i++ {
-		if b := <-stream; len(b) != wakeFrameBytes || pcmPeak(b) != 4*(100+i) {
+		if b := <-stream; len(b) != pcmFrameBytes || pcmPeak(b) != 4*(100+i) {
 			t.Fatalf("missing command frame %d", i)
 		}
 	}
-	if d.skipped.Load() != 23*wakeFrameBytes || d.micPeak.Load() != 109 {
+	if d.skipped.Load() != 23*pcmFrameBytes || d.micPeak.Load() != 109 {
 		t.Fatal("incorrect audio measurements")
 	}
 	for i := 0; i < 18; i++ {
-		mic <- make([]byte, wakeFrameBytes)
-		if b := <-stream; len(b) != wakeFrameBytes || pcmPeak(b) != 0 {
+		mic <- make([]byte, pcmFrameBytes)
+		if b := <-stream; len(b) != pcmFrameBytes || pcmPeak(b) != 0 {
 			t.Fatal("lost real-time silence")
 		}
 	}

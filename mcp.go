@@ -14,45 +14,6 @@ import (
 	"time"
 )
 
-// Never forward home credentials to a redirect target or retry an action on error.
-var outbound = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-func request(ctx context.Context, method, url, key string, body any) (*http.Request, error) {
-	var data io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		data = bytes.NewReader(b)
-	}
-	r, err := http.NewRequestWithContext(ctx, method, url, data)
-	if err != nil {
-		return nil, errors.New("invalid endpoint")
-	}
-	if body != nil {
-		r.Header.Set("Content-Type", "application/json")
-	}
-	if key != "" {
-		r.Header.Set("Authorization", "Bearer "+key)
-	}
-	return r, nil
-}
-func send(r *http.Request) (*http.Response, error) {
-	res, err := outbound.Do(r)
-	if err != nil {
-		if r.Context().Err() != nil {
-			return nil, r.Context().Err()
-		}
-		return nil, errors.New("connection failed, check address and TLS")
-	}
-	if res.StatusCode/100 != 2 {
-		res.Body.Close()
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
-	}
-	return res, nil
-}
-
 type mcpClient struct {
 	cfg              MCPConfig
 	session, version string
@@ -122,6 +83,7 @@ func readRPC(res *http.Response, id uint64) (json.RawMessage, error) {
 	}
 	return nil, errors.New("MCP stream ended without result")
 }
+
 func (m *mcpClient) headers(r *http.Request) {
 	r.Header.Set("Accept", "application/json, text/event-stream")
 	if m.session != "" {
@@ -131,6 +93,7 @@ func (m *mcpClient) headers(r *http.Request) {
 		r.Header.Set("MCP-Protocol-Version", m.version)
 	}
 }
+
 func (m *mcpClient) close() {
 	if m.session == "" {
 		return
@@ -145,8 +108,6 @@ func (m *mcpClient) close() {
 		}
 	}
 }
-
-type object = map[string]any
 
 func (m *mcpClient) rpc(ctx context.Context, method string, params object, out any) error {
 	id := m.next.Add(1)
@@ -179,6 +140,7 @@ func (m *mcpClient) rpc(ctx context.Context, method string, params object, out a
 	}
 	return nil
 }
+
 func (m *mcpClient) discover(ctx context.Context) ([]mcpTool, error) {
 	var init struct{ ProtocolVersion string }
 	err := m.rpc(ctx, "initialize", object{"protocolVersion": "2025-06-18", "capabilities": object{}, "clientInfo": object{"name": "hearth", "version": "1.0.0"}}, &init)
@@ -212,6 +174,7 @@ func (m *mcpClient) discover(ctx context.Context) ([]mcpTool, error) {
 	}
 	return nil, errors.New("too many tool pages")
 }
+
 func (m *mcpClient) call(ctx context.Context, name string, params object) (toolResult, error) {
 	var result json.RawMessage
 	if err := m.rpc(ctx, "tools/call", object{"name": name, "arguments": params}, &result); err != nil {

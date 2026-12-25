@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	wakePath       = "/api/voice/wake"
-	wakeFrameBytes = 640
-	wakeClipBytes  = 120 * wakeFrameBytes
-	wakeLongBytes  = 200 * wakeFrameBytes
+	wakePath      = "/api/voice/wake"
+	wakeClipBytes = 120 * pcmFrameBytes
+	wakeLongBytes = 200 * pcmFrameBytes
 )
 
 type wakeWord struct {
@@ -44,7 +43,7 @@ func matchWake(words []wakeWord, phrases []string, size int) (offset int, extend
 	var prefix string
 	var lastEnd float64
 	for i, word := range words {
-		if i >= 5 || word.End <= lastEnd || word.End*32000 > float64(size) ||
+		if i >= 5 || word.End <= lastEnd || word.End*pcmBytesPerSecond > float64(size) ||
 			word.Confidence < 0.35 || word.Confidence > 1 || (early && word.Confidence < 0.95) {
 			break
 		}
@@ -65,12 +64,12 @@ func matchWake(words []wakeWord, phrases []string, size int) (offset int, extend
 			if phrase != prefix || (i == 0 && (early || word.Confidence < 0.85)) {
 				continue
 			}
-			if early && lastEnd*32000 > float64(size-6400) {
+			if early && lastEnd*pcmBytesPerSecond > float64(size-200*pcmBytesPerMS) {
 				continue
 			}
 			// Parakeet timestamps the final spoken token. Replaying its tail
 			// can turn the end of Jarvis into a separate name or verb.
-			offset = int(lastEnd*16000) * 2
+			offset = int(lastEnd*pcmSampleRate) * pcmSampleBytes
 		}
 	}
 	return offset, extend
@@ -117,9 +116,9 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 	first := wakeClipBytes
 	switch trigger {
 	case "speech":
-		first = 80 * wakeFrameBytes
+		first = 80 * pcmFrameBytes
 	case "model":
-		first = 100 * wakeFrameBytes
+		first = 100 * pcmFrameBytes
 	default:
 		trigger = "legacy"
 	}
@@ -134,7 +133,7 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 		case accepted == nil:
 			log.Info("wake_rejected", "duration_ms", elapsed)
 		default:
-			log.Info("wake_accepted", "duration_ms", elapsed, "command_audio_ms", len(accepted.tail)/32, "live_input_gain", accepted.gain)
+			log.Info("wake_accepted", "duration_ms", elapsed, "command_audio_ms", len(accepted.tail)/pcmBytesPerMS, "live_input_gain", accepted.gain)
 		}
 	}()
 	if len(phrases) == 0 {
@@ -152,7 +151,7 @@ func (a *app) verifyWake(parent context.Context, p voicePort, phrases []string, 
 		for len(clip) < size {
 			select {
 			case frame := <-p.Microphone():
-				if len(frame) != wakeFrameBytes {
+				if len(frame) != pcmFrameBytes {
 					return nil, errors.New("Invalid Voice PE wake frame.")
 				}
 				clip = append(clip, frame...)
@@ -219,7 +218,7 @@ func (a *app) transcribeWake(ctx context.Context, clip []byte) ([]wakeWord, erro
 		log.Warn("wake_verifier_invalid_response")
 		return nil, unavailable
 	}
-	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words)), slog.Int("audio_ms", len(clip)/32), slog.Int("peak_dbfs", dbFS(pcmPeak(clip)))}
+	wordAttrs := []slog.Attr{slog.Int("word_count", len(result.Words)), slog.Int("audio_ms", len(clip)/pcmBytesPerMS), slog.Int("peak_dbfs", dbFS(pcmPeak(clip)))}
 	for i, word := range result.Words {
 		attrs := []any{"end_seconds", word.End, "confidence", word.Confidence}
 		if logConversationText() {

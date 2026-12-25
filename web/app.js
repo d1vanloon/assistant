@@ -74,7 +74,7 @@ if (adminKey) loadConfig();
 
 function field(label, name, value, options = {}) {
   const type = options.type || 'text';
-  const attrs = `${options.placeholder ? ` placeholder="${escapeHtml(options.placeholder)}"` : ''}${options.min !== undefined ? ` min="${options.min}" max="${options.max}"` : ''}`;
+  const attrs = options.min === undefined ? '' : ` min="${options.min}" max="${options.max}"`;
   return `<div><label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" value="${escapeHtml(value)}"${attrs}>${options.help ? `<p class="field-help">${options.help}</p>` : ''}</div>`;
 }
 function renderSettings() {
@@ -119,17 +119,50 @@ function addMcp(server) {
   entry.querySelector('.remove-mcp').addEventListener('click', () => entry.remove());
   $('#mcp-list').append(entry);
 }
+function readMcpServer(entry) {
+  const value = name => $(`[id^="mcp-${name}-"]`, entry).value;
+  return {
+    name: value('name').trim(),
+    url: value('url').trim(),
+    token: value('token'),
+    enabled: $('.mcp-enabled', entry).checked,
+    allow: value('allow').split(',').map(s => s.trim()).filter(Boolean),
+  };
+}
+
+function readSettings() {
+  return {
+    model: $('#model').value.trim(),
+    voice: $('#voice').value.trim(),
+    text_model: $('#text_model').value.trim(),
+    instructions: $('#instructions').value,
+    idle_seconds: Number($('#idle_seconds').value),
+    openai_key: $('#openai_key').value,
+    wake_phrases: $('#wake-phrases').value.split('\n').map(s => s.trim()).filter(Boolean),
+    hermes: {
+      enabled: $('#hermes-enabled').checked,
+      url: $('#hermes-url').value.trim(),
+      key: $('#hermes-key').value,
+      model: $('#hermes-model').value.trim(),
+    },
+    mcp: $$('.tool-entry', $('#mcp-list')).map(readMcpServer),
+  };
+}
+
 async function saveConfig(event) {
   event.preventDefault();
-  const message = $('#save-message'); message.textContent = 'Saving…'; message.className = 'field-help';
-  const mcp = $$('.tool-entry').map(entry => {
-    const get = prefix => $(`[id^="mcp-${prefix}-"]`, entry).value;
-    return {name:get('name').trim(), url:get('url').trim(), token:get('token'), enabled:$('.mcp-enabled',entry).checked, allow:get('allow').split(',').map(s => s.trim()).filter(Boolean)};
-  });
-  const next = {model:$('#model').value.trim(), voice:$('#voice').value.trim(), text_model:$('#text_model').value.trim(), instructions:$('#instructions').value, idle_seconds:Number($('#idle_seconds').value), openai_key:$('#openai_key').value, hermes:{enabled:$('#hermes-enabled').checked,url:$('#hermes-url').value.trim(),key:$('#hermes-key').value,model:$('#hermes-model').value.trim()},mcp};
-  next.wake_phrases = $('#wake-phrases').value.split('\n').map(s => s.trim()).filter(Boolean);
-  try { config = await api('/api/config',{method:'PUT',body:JSON.stringify(next)}); renderSettings(); $('#save-message').textContent = 'Settings saved.'; $('#save-message').classList.add('success'); }
-  catch (error) { message.textContent = error.message; message.classList.add('error'); }
+  const message = $('#save-message');
+  message.textContent = 'Saving…';
+  message.className = 'field-help';
+  try {
+    config = await api('/api/config', {method: 'PUT', body: JSON.stringify(readSettings())});
+    renderSettings();
+    $('#save-message').textContent = 'Settings saved.';
+    $('#save-message').classList.add('success');
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add('error');
+  }
 }
 async function checkConnections() {
   const result = $('#check-results'); result.textContent = 'Checking saved connections…';

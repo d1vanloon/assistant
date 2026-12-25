@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+// The wire format is mono signed PCM16LE in 20 ms frames.
+const (
+	pcmSampleRate     = 16000
+	pcmSampleBytes    = 2
+	pcmBytesPerSecond = pcmSampleRate * pcmSampleBytes
+	pcmBytesPerMS     = pcmBytesPerSecond / 1000
+	pcmFrameBytes     = 20 * pcmBytesPerMS
+)
+
 // Voice PE sends 16 kHz mono PCM16. The device and the server both buffer
 // microphone audio during startup. Live needs one continuous sample clock.
 type deviceInput struct {
@@ -36,6 +45,17 @@ func pcmPeak(pcm []byte) int {
 		pcm = pcm[2:]
 	}
 	return peak
+}
+
+func audiblePCM(data []byte) bool {
+	for len(data) >= 2 {
+		sample := int16(binary.LittleEndian.Uint16(data))
+		if sample > 256 || sample < -256 {
+			return true
+		}
+		data = data[2:]
+	}
+	return false
 }
 
 func dbFS(peak int) int {
@@ -95,7 +115,7 @@ func (d *deviceInput) stream(ctx context.Context, mic <-chan []byte) <-chan []by
 					pending = b
 				}
 			}
-			n := min(len(pending), wakeFrameBytes)
+			n := min(len(pending), pcmFrameBytes)
 			frame := pending[:n]
 			pending = pending[n:]
 			peak := pcmPeak(frame)
@@ -104,7 +124,7 @@ func (d *deviceInput) stream(ctx context.Context, mic <-chan []byte) <-chan []by
 			// next utterance. Never skip the ongoing real-time stream.
 			if peak <= 3 || peak*d.gain <= 96 {
 				quiet += n
-				if quiet > 300*32 && len(mic) > 5 {
+				if quiet > 300*pcmBytesPerMS && len(mic) > 5 {
 					d.skipped.Add(int64(n))
 					continue
 				}
@@ -128,7 +148,7 @@ func (d *deviceInput) stream(ctx context.Context, mic <-chan []byte) <-chan []by
 			if now.Sub(next) > 5*time.Millisecond {
 				next = now
 			}
-			next = next.Add(time.Duration(n) * time.Second / 32000)
+			next = next.Add(time.Duration(n) * time.Second / pcmBytesPerSecond)
 			timer.Reset(time.Until(next))
 		}
 	}()
@@ -141,8 +161,8 @@ type audioLevels struct {
 }
 
 func (a *audioLevels) report(log *slog.Logger, event string, d *deviceInput) {
-	log.Info(event, "device_received_ms", d.received.Load()/32, "target_gain", d.gain,
-		"mic_peak_dbfs", dbFS(int(d.micPeak.Load())), "quiet_skipped_ms", d.skipped.Load()/32,
-		"live_input_ms", a.inputBytes/32, "live_input_peak_dbfs", dbFS(a.inputPeak),
-		"playback_ms", a.outputBytes/32, "playback_peak_dbfs", dbFS(a.outputPeak))
+	log.Info(event, "device_received_ms", d.received.Load()/pcmBytesPerMS, "target_gain", d.gain,
+		"mic_peak_dbfs", dbFS(int(d.micPeak.Load())), "quiet_skipped_ms", d.skipped.Load()/pcmBytesPerMS,
+		"live_input_ms", a.inputBytes/pcmBytesPerMS, "live_input_peak_dbfs", dbFS(a.inputPeak),
+		"playback_ms", a.outputBytes/pcmBytesPerMS, "playback_peak_dbfs", dbFS(a.outputPeak))
 }
