@@ -91,7 +91,7 @@ Set `substitutions.wake_word_model` in `hearth-voice-pe.yaml` to an ESPHome mode
 
 ## Wire protocol
 
-- Upgrade `/api/voice` for direct starts or `/api/voice/wake` for candidates with `Authorization: Bearer <device key>`. A reverse proxy must preserve both paths. One socket stays open across follow-ups. The next wake opens a fresh one.
+- Upgrade `/api/voice` for direct starts or `/api/voice/wake` for candidates with `Authorization: Bearer <device key>`. A reverse proxy must preserve both paths and `X-Hearth-Device-ID`. A new socket on the same device resumes recent dialogue within the configured continuation window (30 seconds by default). Older firmware falls back to the peer IP address, so devices behind a shared proxy can share context until updated.
 - For a candidate, send exactly 120 microphone frames and keep recording locally. Only `ready` releases the queued audio. An `end` before `ready` discards it. See the [verification protocol](../docs/architecture.md#voice-pe-wake-verification).
 - Binary messages carry raw signed PCM16 little-endian mono at 16,000 Hz in both directions. The microphone sends 20 ms frames once upgraded. The firmware selects the XMOS channel used for local recognition and converts incoming server audio to the native 48 kHz stereo speaker bus.
 - Text messages carry a JSON `type`. `ready` and `listening` show cyan, `thinking` shows purple, and `speaking` shows green. `clear` discards buffered playback and stops the speaker while keeping the microphone live. `end` closes the stream and drains buffered playback. `error` stops playback and closes the stream.

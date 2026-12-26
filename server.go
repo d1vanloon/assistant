@@ -18,6 +18,7 @@ var assets embed.FS
 
 type app struct {
 	voiceSessions            atomic.Int32
+	voiceHistory             voiceHistory
 	cfg                      *settings
 	admin, device, assistKey string
 	apiURL, liveURL          string
@@ -86,13 +87,16 @@ func (a *app) routes() http.Handler {
 		writeJSON(w, 200, a.cfg.get().public())
 	}))
 	mux.HandleFunc("PUT /api/config", require(a.admin, func(w http.ResponseWriter, r *http.Request) {
-		var c Config
+		c := Config{Continuation: a.cfg.get().Continuation}
 		if !decode(w, r, &c) {
 			return
 		}
 		if err := a.cfg.save(c); err != nil {
 			fail(w, 400, err.Error())
 			return
+		}
+		if c.Continuation == 0 {
+			a.voiceHistory.recent.Clear()
 		}
 		writeJSON(w, 200, a.cfg.get().public())
 	}))

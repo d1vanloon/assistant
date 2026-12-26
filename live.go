@@ -23,7 +23,7 @@ type liveEvent struct {
 
 const endConversation = "end_conversation"
 
-func sessionStart(c Config, cat *catalog) object {
+func sessionStart(c Config, cat *catalog, prior string) object {
 	// Session control belongs only to Live. Assist has no open microphone.
 	tools := append(cat.tools, object{
 		"type": "function", "name": endConversation, "strict": true,
@@ -31,14 +31,14 @@ func sessionStart(c Config, cat *catalog) object {
 		"parameters":  object{"type": "object", "properties": object{}, "required": []string{}, "additionalProperties": false},
 	})
 	return object{"type": "session.start", "session": object{
-		"model": c.Model, "instructions": livePrompt(c, cat),
+		"model": c.Model, "instructions": livePrompt(c, cat) + prior,
 		"audio": object{"format": object{"type": "audio/pcm", "rate": pcmSampleRate}, "output": object{"voice": c.Voice}},
 		"delegation": object{"type": "responses", "responses": object{
-			"model": c.TextModel, "instructions": liveBackendPrompt(c), "tools": tools, "parallel_tool_calls": false,
+			"model": c.TextModel, "instructions": liveBackendPrompt(c) + prior, "tools": tools, "parallel_tool_calls": false,
 		}},
 	}}
 }
-func (a *app) runVoice(parent context.Context, p voicePort, c Config, input *deviceInput) error {
+func (a *app) runVoice(parent context.Context, p voicePort, c Config, input *deviceInput, thread *voiceThread) error {
 	log := sessionLog(parent)
 	if c.OpenAI == "" {
 		return errors.New("Add an OpenAI API key in Settings to start talking.")
@@ -64,7 +64,7 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, input *dev
 		}
 		result <- connection{ws, status, err}
 	}()
-	cat := discover(ctx, c, randomID(), 4*time.Second)
+	cat := discover(ctx, c, thread.session, 4*time.Second)
 	defer cat.close()
 	conn := <-result
 	if conn.err != nil {
@@ -75,7 +75,7 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, input *dev
 	defer ws.CloseNow()
 	ws.SetReadLimit(4 << 20)
 	var first liveEvent
-	if wsjson.Write(start, ws, sessionStart(c, cat)) != nil || wsjson.Read(start, ws, &first) != nil || first.Type != "session.started" {
+	if wsjson.Write(start, ws, sessionStart(c, cat, thread.context())) != nil || wsjson.Read(start, ws, &first) != nil || first.Type != "session.started" {
 		return errors.New("GPT-Live rejected the session. Check the models, voice and tool settings.")
 	}
 	log.Info("live_session_ready", "tool_count", len(cat.tools)+1, "duration_ms", time.Since(connecting).Milliseconds())
@@ -103,7 +103,7 @@ func (a *app) runVoice(parent context.Context, p voicePort, c Config, input *dev
 			}
 		}
 	}()
-	err := bridge(ctx, p, ws, events, cat, time.Duration(c.Idle)*time.Second, input)
+	err := bridge(ctx, p, ws, events, cat, time.Duration(c.Idle)*time.Second, input, thread)
 	closeLive(ws, events)
 	return err
 }

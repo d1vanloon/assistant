@@ -21,6 +21,7 @@ type Config struct {
 	TextModel    string      `json:"text_model"`
 	Instructions string      `json:"instructions"`
 	Idle         int         `json:"idle_seconds"`
+	Continuation int         `json:"continuation_seconds"`
 	OpenAI       string      `json:"openai_key"`
 	WakePhrases  []string    `json:"wake_phrases"`
 	Hermes       AgentConfig `json:"hermes"`
@@ -45,8 +46,10 @@ func defaults() Config {
 		Model: "gpt-live-1.1", Voice: "marin", TextModel: "gpt-6-luna",
 		Instructions: "You are Hearth, a friendly home assistant. Keep spoken answers brief and use the speaker's language.",
 		WakePhrases:  []string{"hey jarvis"},
-		Idle:         30, Hermes: AgentConfig{URL: "http://hermes:8642/v1", Model: "hermes-agent"},
-		MCP: []MCPConfig{{Name: "home", URL: "http://homeassistant.local:8123/api/mcp", Allow: []string{}}},
+		Idle:         30,
+		Continuation: 30,
+		Hermes:       AgentConfig{URL: "http://hermes:8642/v1", Model: "hermes-agent"},
+		MCP:          []MCPConfig{{Name: "home", URL: "http://homeassistant.local:8123/api/mcp", Allow: []string{}}},
 	}
 }
 
@@ -101,6 +104,9 @@ func (c *Config) prepare(old Config) error {
 	}
 	if c.Idle < 10 || c.Idle > 300 {
 		return errors.New("idle timeout must be between 10 and 300 seconds")
+	}
+	if c.Continuation < 0 || c.Continuation > 300 {
+		return errors.New("continuation window must be between 0 and 300 seconds")
 	}
 	for _, s := range []string{c.Model, c.Voice, c.TextModel} {
 		if strings.TrimSpace(s) == "" || len(s) > 150 {
@@ -162,7 +168,8 @@ func openSettings(path string) (*settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c Config
+	// Older settings omit this field. An explicit zero disables continuation.
+	c := Config{Continuation: s.current.Continuation}
 	if err = json.Unmarshal(b, &c); err != nil {
 		return nil, err
 	}

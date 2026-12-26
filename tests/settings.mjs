@@ -15,6 +15,7 @@ const servers = [server];
 const fields = {
   '#mcp-list': { querySelectorAll: selector => selector === '.tool-entry' ? servers : [] },
   '#idle_seconds': { value: '30' },
+  '#continuation_seconds': { value: '75' },
   '#wake-phrases': { value: ' hey jarvis\n\n okay computer ' },
   '#instructions': { value: 'Keep spacing.\n' },
 };
@@ -34,6 +35,9 @@ assert.deepEqual(settings.mcp, [{
   name: 'home', url: 'http://home/mcp', token: '********', enabled: true, allow: ['lamp', 'door'],
 }]);
 assert.equal(settings.idle_seconds, 30);
+assert.equal(settings.continuation_seconds, 75);
+fields['#continuation_seconds'].value = '0';
+assert.equal(page.readSettings().continuation_seconds, 0);
 assert.deepEqual(settings.wake_phrases, ['hey jarvis', 'okay computer']);
 assert.equal(settings.instructions, 'Keep spacing.\n');
 servers.pop();

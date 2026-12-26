@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -69,6 +70,43 @@ func TestConfigAndAccess(t *testing.T) {
 	}
 	if a.cfg.get().MCP[0].URL != c.MCP[0].URL {
 		t.Fatal("failed save changed config")
+	}
+}
+
+func TestContinuationSettings(t *testing.T) {
+	a := fixture(t)
+	path := a.cfg.path
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := []byte(`{"model":"live","voice":"marin","text_model":"text","idle_seconds":45}`)
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openSettings(path)
+	if err != nil || s.get().Continuation != 30 {
+		t.Fatal("legacy configuration lost the default window", err)
+	}
+	a.cfg = s
+	h := a.routes()
+	c := s.get()
+	for _, seconds := range []int{75, 300, 0, -1, 301} {
+		c.Continuation = seconds
+		w := perform(h, "PUT", "/api/config", a.admin, c)
+		if seconds < 0 || seconds > 300 {
+			if w.Code != 400 || s.get().Continuation != 0 {
+				t.Fatalf("invalid window accepted: %d", seconds)
+			}
+			continue
+		}
+		var saved Config
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || saved.Continuation != seconds || saved.Idle != 45 {
+			t.Fatalf("wrong settings response: %s", w.Body.String())
+		}
+		reloaded, err := openSettings(path)
+		if err != nil || reloaded.get().Continuation != seconds {
+			t.Fatalf("window %d did not persist: %v", seconds, err)
+		}
 	}
 }
 

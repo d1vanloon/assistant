@@ -90,7 +90,7 @@ type voiceSession struct {
 	lastTranscript                          time.Time
 }
 
-func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan liveEvent, cat *catalog, idle time.Duration, input *deviceInput) error {
+func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan liveEvent, cat *catalog, idle time.Duration, input *deviceInput, thread *voiceThread) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	log := sessionLog(ctx)
@@ -158,7 +158,8 @@ func bridge(ctx context.Context, p voicePort, ws *websocket.Conn, events <-chan 
 				return errors.New("GPT-Live reported a session error")
 			case "session.input_transcript.delta", "session.output_transcript.delta":
 				if event.Delta != "" {
-					s.transcript(ctx, event, time.Now())
+					role := s.transcript(ctx, event, time.Now())
+					thread.record(role, event.Delta)
 				}
 			case "session.output_audio.delta":
 				data, err := base64.StdEncoding.DecodeString(event.Delta)
@@ -213,7 +214,7 @@ func (s *voiceSession) report(ctx context.Context, state string) {
 	s.port.Event(ctx, state, "", "")
 }
 
-func (s *voiceSession) transcript(ctx context.Context, event liveEvent, now time.Time) {
+func (s *voiceSession) transcript(ctx context.Context, event liveEvent, now time.Time) string {
 	log := sessionLog(ctx)
 	s.last = now
 	role := "assistant"
@@ -247,6 +248,7 @@ func (s *voiceSession) transcript(ctx context.Context, event liveEvent, now time
 		log.Info("voice_transcript_delta", "role", role, "text", event.Delta)
 	}
 	s.port.Event(ctx, "transcript", event.Delta, role)
+	return role
 }
 
 func (s *voiceSession) response(ctx context.Context, event liveEvent) error {

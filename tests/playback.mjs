@@ -29,6 +29,7 @@ class AudioContext {
 }
 class WebSocket {
   constructor() { sockets.push(this); }
+  send(data) { this.auth = JSON.parse(data); }
   close() {}
   receive(data) { this.onmessage({ data }); }
 }
@@ -43,7 +44,8 @@ const page = {
     tracks.push(track);
     return { getTracks: () => [track] };
   } } },
-  sessionStorage: { getItem: () => null },
+  crypto: { randomUUID: () => 'tab-' + sockets.length },
+  sessionStorage: { getItem(key) { return this[key]; }, setItem(key, value) { this[key] = value; } },
   location, WebSocket,
 };
 const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
@@ -54,6 +56,8 @@ for (const end of ['button', 'server', 'disconnect']) {
   await page.startConversation();
   const clock = contexts.at(-1);
   const socket = sockets.at(-1);
+  socket.onopen();
+  assert.equal(socket.auth.client, 'tab-1', 'reconnects reuse the tab identity');
   clock.currentTime = 0.5;
   socket.receive(frame);
   socket.receive(frame);

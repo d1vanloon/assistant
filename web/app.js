@@ -34,6 +34,7 @@ function setAuthMessage(message, kind = '') {
 }
 $('#sign-out').addEventListener('click', () => {
   sessionStorage.removeItem('hearth-admin-key');
+  sessionStorage.removeItem('hearth-voice-client');
   stopConversation();
   location.reload();
 });
@@ -74,7 +75,7 @@ if (adminKey) loadConfig();
 
 function field(label, name, value, options = {}) {
   const type = options.type || 'text';
-  const attrs = options.min === undefined ? '' : ` min="${options.min}" max="${options.max}"`;
+  const attrs = options.min === undefined ? '' : ` required min="${options.min}" max="${options.max}"`;
   return `<div><label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" value="${escapeHtml(value)}"${attrs}>${options.help ? `<p class="field-help">${options.help}</p>` : ''}</div>`;
 }
 function renderSettings() {
@@ -84,7 +85,11 @@ function renderSettings() {
     <section class="settings-card"><div class="settings-card-head"><div><div class="card-kicker">02 / THE ASSISTANT</div><h2>Model and voice</h2><p>Choose the models, voice, and personality behind Hearth.</p></div><span class="settings-symbol">✳</span></div><div class="settings-fields">
       ${field('OpenAI API key','openai_key',config.openai_key,{type:'password',help:'Keep the masked value to retain your key. Clear it to remove the key.'})}
       <div class="field-grid">${field('Realtime model','model',config.model)}${field('Voice','voice',config.voice)}</div>
-      <div class="field-grid">${field('Text model','text_model',config.text_model)}${field('Idle timeout (seconds)','idle_seconds',config.idle_seconds,{type:'number',min:10,max:300,help:'10–300 seconds. Hearth can finish sooner after a simple command or when you say you’re done.'})}</div>
+      ${field('Text model','text_model',config.text_model)}
+      <div class="field-grid">
+        ${field('Idle timeout (seconds)','idle_seconds',config.idle_seconds,{type:'number',min:10,max:300,help:'10–300 seconds. Hearth can finish sooner after a simple command or when you say you’re done.'})}
+        ${field('Continuation window (seconds)','continuation_seconds',config.continuation_seconds,{type:'number',min:0,max:300,help:'Restart voice on the same Voice PE or browser tab within this time to resume the conversation. Set 0 to always start fresh. Maximum 300 seconds.'})}
+      </div>
       <div><label for="instructions">Assistant instructions</label><textarea id="instructions" name="instructions">${escapeHtml(config.instructions)}</textarea><p class="field-help">Tell Hearth how you’d like it to help.</p></div>
     </div></section>
     <section class="settings-card">
@@ -137,6 +142,7 @@ function readSettings() {
     text_model: $('#text_model').value.trim(),
     instructions: $('#instructions').value,
     idle_seconds: Number($('#idle_seconds').value),
+    continuation_seconds: Number($('#continuation_seconds').value),
     openai_key: $('#openai_key').value,
     wake_phrases: $('#wake-phrases').value.split('\n').map(s => s.trim()).filter(Boolean),
     hermes: {
@@ -261,7 +267,12 @@ async function startConversation() {
     micStream = stream; audioContext = new (window.AudioContext || window.webkitAudioContext)(); await audioContext.resume();
     if (id !== conversationId) return;
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/voice`); socket = ws; ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { if (id !== conversationId) return; ws.send(JSON.stringify({type:'auth',token:adminKey})); };
+    ws.onopen = () => {
+      if (id !== conversationId) return;
+      const client = sessionStorage.getItem('hearth-voice-client') || crypto.randomUUID();
+      sessionStorage.setItem('hearth-voice-client', client);
+      ws.send(JSON.stringify({type:'auth', token:adminKey, client}));
+    };
     ws.onmessage = e => { if (id !== conversationId) return; if (typeof e.data === 'string') { try { handleEvent(JSON.parse(e.data)); } catch {} } else playAudio(e.data); };
     ws.onerror = () => { if (id === conversationId) setVoiceStatus('Connection error', 'Check your connection and try again.'); };
     ws.onclose = () => { if (id === conversationId) stopConversation('Disconnected'); };

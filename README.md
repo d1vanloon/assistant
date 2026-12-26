@@ -35,6 +35,8 @@ docker compose up --build -d
 
 Use `GET /healthz` for liveness and `docker compose down` to stop. The named `hearth-data` volume contains plaintext provider credentials in `/data/config.json`. Protect the Docker host, volume and backups. Keep `.env` across restarts. Changing the admin key also rotates both derived client keys. Update Assist and rebuild the device after rotation. New settings apply on the next conversation or Assist turn.
 
+In **Settings → Model and voice**, set **Continuation window (seconds)** to choose how long you can resume a conversation on the same Voice PE or in the same browser tab. The default is 30 seconds. Choose up to 300 seconds or enter 0 to always start fresh. The window starts when the voice session ends. Hearth keeps up to 16 recent dialogue entries in memory and reuses the Hermes conversation ID during that window. Home Assistant Assist keeps its own conversation history.
+
 ### Service logs
 
 ```sh

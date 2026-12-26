@@ -28,7 +28,7 @@ func TestVoiceIdleFallback(t *testing.T) {
 	events <- liveEvent{Type: "session.output_transcript.delta", Delta: "Which room?"}
 	idle := replyQuietGap + 500*time.Millisecond
 	start := time.Now()
-	if err := bridge(ctx, quietPort{}, nil, events, nil, idle, nil); err != nil {
+	if err := bridge(ctx, quietPort{}, nil, events, nil, idle, nil, &voiceThread{}); err != nil {
 		t.Fatal(err)
 	}
 	if ctx.Err() != nil || time.Since(start) < idle {
@@ -218,5 +218,138 @@ func TestLiveEnding(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestVoiceResumeWindow(t *testing.T) {
+	var h voiceHistory
+	now := time.Now()
+	client := "device:kitchen"
+	window := Config{Continuation: 75}.voiceWindow()
+	first := h.begin(client, now.Add(-time.Minute), window)
+	first.record("user", "What is my next appointment?")
+	first.record("assistant", "Lunch")
+	h.finish(client, first, now, window)
+	if h.begin(client, now, 0).session == first.session {
+		t.Fatal("disabled continuation reused a conversation")
+	}
+	if h.begin(client, now.Add(20*time.Second), 10*time.Second).session == first.session {
+		t.Fatal("shortened window did not apply to the next session")
+	}
+	h.finish("device:other", first, now, 0)
+	if h.begin("device:other", now, window).context() != "" {
+		t.Fatal("disabled continuation saved a conversation")
+	}
+	silent := h.begin(client, now.Add(time.Second), window)
+	h.finish(client, silent, now.Add(10*time.Second), window)
+	fresh := h.begin(client, now.Add(75*time.Second+time.Nanosecond), window)
+	if fresh.session == first.session || fresh.context() != "" {
+		t.Fatal("expired voice session retained context")
+	}
+	next := h.begin(client, now.Add(75*time.Second), window)
+	if next.session != first.session || !strings.Contains(next.context(), "Lunch") {
+		t.Fatal("lost context at the inclusive cutoff")
+	}
+	next.record("user", "Where?")
+	h.finish(client, next, now.Add(90*time.Second), window)
+	third := h.begin(client, now.Add(155*time.Second), window)
+	if third.session != first.session || !strings.Contains(third.context(), "Where?") || !strings.Contains(third.context(), "Lunch") {
+		t.Fatal("follow-up did not renew history at session end")
+	}
+}
+
+func TestVoiceReconnect(t *testing.T) {
+	a := fixture(t)
+	c := defaults()
+	c.OpenAI = "test"
+	if err := a.cfg.save(c); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	prompts := make(chan [2]string, 1)
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.CloseNow()
+		var start struct {
+			Session struct {
+				Instructions string
+				Delegation   struct{ Responses struct{ Instructions string } }
+			}
+		}
+		if err := wsjson.Read(ctx, ws, &start); err != nil {
+			t.Error(err)
+			return
+		}
+		prompts <- [2]string{start.Session.Instructions, start.Session.Delegation.Responses.Instructions}
+		for _, event := range []object{
+			{"type": "session.started"},
+			{"type": "session.input_transcript.delta", "delta": "Which "},
+			{"type": "session.input_transcript.delta", "delta": "room?"},
+			{"type": "session.output_transcript.delta", "delta": "Kitchen."},
+			{"type": "session.closed"},
+		} {
+			if err := wsjson.Write(ctx, ws, event); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		var closeEvent object
+		wsjson.Read(ctx, ws, &closeEvent)
+	}))
+	defer live.Close()
+	a.liveURL = "ws" + strings.TrimPrefix(live.URL, "http")
+	server := httptest.NewServer(a.routes())
+	defer server.Close()
+	for _, tc := range []struct {
+		device bool
+		client string
+		resume bool
+	}{
+		{true, "one", false}, {false, "one", false},
+		{true, "two", false}, {false, "two", false},
+		{true, "one", true}, {false, "one", true},
+	} {
+		headers := http.Header{}
+		if tc.device {
+			headers.Set("Authorization", "Bearer "+a.device)
+			headers.Set("X-Hearth-Device-ID", tc.client)
+		}
+		ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/voice", &websocket.DialOptions{HTTPHeader: headers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ws.CloseNow()
+		if !tc.device {
+			if err := wsjson.Write(ctx, ws, object{"type": "auth", "token": a.admin, "client": tc.client}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for {
+			var msg struct{ Type string }
+			if err := wsjson.Read(ctx, ws, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.Type == "end" {
+				break
+			}
+		}
+		ws.CloseNow()
+		select {
+		case pair := <-prompts:
+			for _, prompt := range pair {
+				for _, phrase := range []string{"Which room?", "Kitchen."} {
+					if strings.Contains(prompt, phrase) != tc.resume {
+						t.Fatalf("%+v: wrong history for %q", tc, phrase)
+					}
+				}
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
 }

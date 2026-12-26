@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -94,9 +95,10 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(16384)
+	client := "device:" + r.Header.Get("X-Hearth-Device-ID")
 	if key == "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		var auth struct{ Type, Token string }
+		var auth struct{ Type, Token, Client string }
 		err := wsjson.Read(ctx, ws, &auth)
 		cancel()
 		if err != nil || auth.Type != "auth" || !matches("Bearer "+auth.Token, a.admin) {
@@ -104,14 +106,21 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 			ws.Close(websocket.StatusPolicyViolation, "invalid admin key")
 			return
 		}
+		client = "browser:" + auth.Client
+	} else if client == "device:" {
+		// Older Voice PE firmware has no stable identifier on the audio socket.
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		client = "legacy:" + host
 	}
 	p := &socketPort{conn: ws, frames: make(chan []byte, 256), verifiedDevice: wake}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
 	log.Info("voice_session_started")
 	start := time.Now()
-	go p.capture(ctx, cancel)
+	// Decide at capture start, before wake verification or model setup.
 	c := a.cfg.get()
+	thread := a.voiceHistory.begin(client, start, c.voiceWindow())
+	go p.capture(ctx, cancel)
 	var input *deviceInput
 	// Older devices send unamplified PCM16 and omit this header.
 	micGain, _ := strconv.Atoi(r.Header.Get("X-Hearth-Mic-Gain"))
@@ -129,7 +138,8 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 			input.received = &p.received
 		}
 		a.voiceSessions.Add(1)
-		err = a.runVoice(ctx, p, c, input)
+		err = a.runVoice(ctx, p, c, input, thread)
+		a.voiceHistory.finish(client, thread, time.Now(), a.cfg.get().voiceWindow())
 		a.voiceSessions.Add(-1)
 	}
 	duration := time.Since(start).Milliseconds()

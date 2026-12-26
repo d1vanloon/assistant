@@ -25,6 +25,9 @@ static constexpr uint8_t CLOSE_FRAME = 0x08;
 void HearthVoice::setup() {
   enabled_pref_ = global_preferences->make_preference<bool>(ENABLE_KEY);
   enabled_pref_.load(&enabled_);
+  char mac[MAC_ADDRESS_BUFFER_SIZE];
+  get_mac_address_into_buffer(mac);
+  this->authorization_header_ += std::string("X-Hearth-Device-ID: ") + mac + "\r\n";
   this->authorization_header_ += "X-Hearth-Mic-Gain: " + std::to_string(this->mic_->get_gain_factor()) + "\r\n";
   // PSRAM holds the request while Hearth verifies the clip and opens Live.
   const size_t capacity = MIC_FRAME_BYTES * (this->verify_wake_ ? 1500 : 350);
