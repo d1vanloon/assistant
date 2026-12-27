@@ -27,6 +27,18 @@
       "reauth_successful": "Hearth authentication updated."
     }
   },
+  "services": {
+    "start_conversation": {
+      "name": "Start conversation",
+      "description": "Open a voice session and have Hearth speak first.",
+      "fields": {
+        "prompt": {
+          "name": "Starting prompt",
+          "description": "Describe how to open and guide the conversation, up to 4096 characters."
+        }
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "active": {

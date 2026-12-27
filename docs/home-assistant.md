@@ -63,6 +63,36 @@ device and wait for acknowledgement.
   wake detection. End live sessions before playback. The center button stops media.
 - **Timer chime** plays three seconds of tones. Use a Timer helper for countdowns.
 
+### Start a conversation from an automation
+
+Use **Hearth → Start conversation** and select the Voice PE **Speaker** entity.
+The action opens the microphone without a wake word. Hardware mute and the
+Assistant switch still apply. For example, add this action to a bedtime routine.
+
+```yaml
+- action: hearth.start_conversation
+  target:
+    entity_id: media_player.voice_pe_abcdef_speaker
+  data:
+    prompt: >-
+      Say good evening and ask what time I want to wake up tomorrow.
+      Wait for my reply. Then ask whether I would like a reminder
+      to pack lunch. Ask one question at a time.
+```
+
+Supply 1–4096 characters of trusted instructions. Avoid inserting untrusted
+text into the prompt. Hearth starts fresh even within the continuation window.
+The prompt guides GPT-Live for this session only. Wording and whether the
+model speaks first can vary. The action completes when the device accepts
+the start request. Check **Session phase** for connection and playback.
+
+Update both the integration and server. Firmware that already supports
+**Start session** and sends `X-Hearth-Device-ID` needs no update. The server
+accepts `{"action":"start","prompt":"Ask about dinner."}` at
+`POST /api/assist/devices/<id>` with the Assist bearer key. It reserves the
+prompt for the next direct voice connection from that device for up to six
+seconds after acceptance. Omit `prompt` for a listening start.
+
 ### Automations
 
 Replace example entity IDs with those assigned to your device.

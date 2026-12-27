@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -41,7 +43,34 @@ type speaker struct {
 	state   atomic.Pointer[deviceStatus]
 	updates chan struct{}
 	busy    atomic.Bool
+	opening atomic.Pointer[pendingOpening]
 	cancel  context.CancelFunc // owned by command handler while busy
+}
+
+// The audio socket can arrive before the start acknowledgement.
+type pendingOpening struct {
+	prompt string
+	ready  chan struct{}
+}
+
+func (s *speakers) takeOpening(ctx context.Context, id string) string {
+	value, ok := s.online.Load(id)
+	if !ok {
+		return ""
+	}
+	d := value.(*speaker)
+	pending := d.opening.Load()
+	if pending == nil {
+		return ""
+	}
+	select {
+	case <-ctx.Done():
+	case <-pending.ready:
+		if d.opening.CompareAndSwap(pending, nil) {
+			return pending.prompt
+		}
+	}
+	return ""
 }
 
 var deviceID = regexp.MustCompile("^[0-9a-f]{12}$")
@@ -61,6 +90,7 @@ func (s *speakers) connect(w http.ResponseWriter, r *http.Request) {
 	d := &speaker{conn: conn, updates: make(chan struct{}, 1)}
 	defer s.online.CompareAndDelete(id, d)
 	defer close(d.updates)
+	defer d.opening.Store(nil)
 	for {
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 		var status deviceStatus
@@ -69,7 +99,11 @@ func (s *speakers) connect(w http.ResponseWriter, r *http.Request) {
 		if err != nil || status.Volume < 0 || status.Volume > 1 || status.Phase == "" {
 			return
 		}
-		if d.state.Swap(&status) == nil {
+		prevStatus := d.state.Swap(&status)
+		if status.Muted || !status.Enabled || (prevStatus != nil && prevStatus.Active && !status.Active) {
+			d.opening.Store(nil)
+		}
+		if prevStatus == nil {
 			if prev, loaded := s.online.Swap(id, d); loaded {
 				prev.(*speaker).conn.CloseNow()
 			}
@@ -88,6 +122,7 @@ func (a *app) deviceStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type deviceCommand struct {
+	Prompt     *string  `json:"prompt,omitempty"`
 	Action     string   `json:"action"`
 	Seq        uint32   `json:"seq,omitempty"`
 	Volume     *float64 `json:"volume,omitempty"`
@@ -98,6 +133,9 @@ type deviceCommand struct {
 }
 
 func (c deviceCommand) valid() bool {
+	if c.Prompt != nil && (c.Action != "start" || strings.TrimSpace(*c.Prompt) == "" || utf8.RuneCountInString(*c.Prompt) > 4096) {
+		return false
+	}
 	if len(c.Color) > 3 || (c.Action != "notify" && c.Message != "") {
 		return false
 	}
@@ -181,6 +219,23 @@ func (s *speakers) command(w http.ResponseWriter, r *http.Request) {
 		d.cancel()
 		d.cancel = nil
 	}
+	var opening *pendingOpening
+	accepted := false
+	if c.Prompt != nil {
+		opening = &pendingOpening{prompt: strings.TrimSpace(*c.Prompt), ready: make(chan struct{})}
+		c.Prompt = nil
+		d.opening.Store(opening)
+		defer func() {
+			if accepted {
+				time.AfterFunc(6*time.Second, func() { d.opening.CompareAndSwap(opening, nil) })
+			} else {
+				d.opening.CompareAndSwap(opening, nil)
+			}
+			close(opening.ready)
+		}()
+	} else if c.Action == "start" || c.Action == "stop" || c.Action == "play" || (c.Action == "assistant" && !*c.Enabled) {
+		d.opening.Store(nil)
+	}
 	if err := wsjson.Write(ctx, d.conn, c); err != nil {
 		fail(w, 502, "device disconnected")
 		return
@@ -203,6 +258,7 @@ func (s *speakers) command(w http.ResponseWriter, r *http.Request) {
 				fail(w, 409, "Voice PE rejected command (check mute and session state)")
 				return
 			}
+			accepted = true
 			if len(pcm) > 0 {
 				var playback context.Context
 				playback, d.cancel = context.WithCancel(context.Background())

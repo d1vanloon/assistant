@@ -38,6 +38,10 @@ class Speaker(HearthEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume):
         await self.command("volume", volume=volume)
 
+    async def async_start_conversation(self, prompt: str):
+        """Ask Live to open a new conversation on this speaker."""
+        await self.command("start", prompt=prompt)
+
     async def async_media_stop(self):
         await self.command("stop")
 

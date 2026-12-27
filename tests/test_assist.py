@@ -61,6 +61,29 @@ class AssistTest(IsolatedAsyncioTestCase):
         await api.async_command("abcdef000001", "media", audio=b"sample")
         self.assertEqual(self.requests, [b"sample"])
 
+    async def test_start_conversation(self):
+        import json
+        import voluptuous as vol
+        from unittest.mock import AsyncMock
+        from custom_components.hearth import async_setup
+        from custom_components.hearth.media_player import Speaker
+
+        hass = Mock()
+        await async_setup(hass, {})
+        registration = hass.services.async_register.call_args
+        self.assertEqual(registration.args[:2], ("hearth", "start_conversation"))
+        schema = registration.args[3]
+        target = {"entity_id": "media_player.kitchen"}
+        for prompt in ("  ", "x" * 4097):
+            with self.assertRaises(vol.Invalid):
+                schema({**target, "prompt": prompt})
+        fields = schema({**target, "prompt": " Ask about dinner. "})
+        coord = Mock(config_entry=SimpleNamespace(entry_id="demo"),
+                     api=HearthApi(self.session, self.url, "assist"), async_refresh=AsyncMock())
+        speaker = Speaker(coord, "abcdef000001", "speaker")
+        await speaker.async_start_conversation(fields["prompt"])
+        self.assertEqual(json.loads(self.requests[0]), {"action": "start", "prompt": "Ask about dinner."})
+
     async def test_device_entities(self):
         from custom_components.hearth import binary_sensor, button, light, media_player, notify, sensor, switch
         from unittest.mock import AsyncMock

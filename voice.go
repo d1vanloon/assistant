@@ -119,8 +119,17 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	// Decide at capture start, before wake verification or model setup.
 	c := a.cfg.get()
-	thread := a.voiceHistory.begin(client, start, c.voiceWindow())
 	go p.capture(ctx, cancel)
+	var opening string
+	if !wake && key != "" {
+		opening = a.speakers.takeOpening(ctx, r.Header.Get("X-Hearth-Device-ID"))
+	}
+	window := c.voiceWindow()
+	if opening != "" {
+		// Prior conversations instruct Live to wait for speech.
+		window = 0
+	}
+	thread := a.voiceHistory.begin(client, start, window)
 	var input *deviceInput
 	// Older devices send unamplified PCM16 and omit this header.
 	micGain, _ := strconv.Atoi(r.Header.Get("X-Hearth-Mic-Gain"))
@@ -138,7 +147,7 @@ func (a *app) voice(w http.ResponseWriter, r *http.Request) {
 			input.received = &p.received
 		}
 		a.voiceSessions.Add(1)
-		err = a.runVoice(ctx, p, c, input, thread)
+		err = a.runVoice(ctx, p, c, input, thread, opening)
 		a.voiceHistory.finish(client, thread, time.Now(), a.cfg.get().voiceWindow())
 		a.voiceSessions.Add(-1)
 	}

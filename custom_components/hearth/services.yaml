@@ -1,0 +1,12 @@
+start_conversation:
+  target:
+    entity:
+      domain: media_player
+      integration: hearth
+  fields:
+    prompt:
+      required: true
+      example: "Ask how my day went, then wait for my answer."
+      selector:
+        text:
+          multiline: true
